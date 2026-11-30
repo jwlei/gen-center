@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Sign in — gen-center{% endblock %}
+{% block body %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/login.css') }}">
+<div class="login">
+  <h1><span class="login-mark" aria-hidden="true">🎬</span>gen-center</h1>
+  <p class="sub">Enter the password to continue.</p>
+
+  <form class="card{% if error %} wrong{% endif %}" method="post" id="loginForm">
+    <div class="loading" aria-hidden="true"></div>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+    {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+    <button type="submit" id="loginButton"><span class="spinner" aria-hidden="true"></span><span id="loginLabel">Sign in</span></button>
+  </form>
+</div>
+<script defer src="{{ url_for('static', filename='login.js') }}"></script>
+{% endblock %}

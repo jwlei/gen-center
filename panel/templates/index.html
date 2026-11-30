@@ -1,0 +1,1552 @@
+{% extends "base.html" %}
+{# The page's styles in its head: nothing is drawn until all of them are in, so it never shows unstyled. #}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/status.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/generate.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/dialogs.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/controls.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/output.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
+{% endblock %}
+{% block body %}
+{# Loading from the first paint, until the first answer is drawn (pollOnce): before the script at the end has run. #}
+{# The connection notice starts hidden, and fixed over the page even before its styles below have loaded: unstyled, it
+   pushed the page down. It shows only after 5 s without an answer (status.js). #}
+<script src="{{ url_for('static', filename='bootstrap.js') }}"></script>
+<div class="page-loader" aria-hidden="true"></div>
+<div id="connectionNotice" role="status" aria-live="polite" class="connection-notice" hidden style="position: fixed; top: 3px; left: 0; right: 0; z-index: 999;">
+  <span id="connectionMessage">Connecting to the panel...</span>
+  <button type="button" class="ghost" id="connectionRetry">Retry now</button>
+</div>
+{# An action shown at once that the panel then refused (a delete, a move in the queue): it went back, and this says why. #}
+<div id="actionNotice" role="alert" class="connection-notice action-notice" hidden style="position: fixed; top: 3px; left: 0; right: 0; z-index: 1000;">
+  <span id="actionMessage"></span>
+  <button type="button" class="ghost" id="actionDismiss" aria-label="Dismiss">✕</button>
+</div>
+{# A dropdown's list is drawn by the system and shows only text: a shape mark stands in for the drawn box. #}
+{% macro shape_mark(w, h) %}{{ '□' if w == h else ('▭' if w > h else '▯') }}{% endmacro %}
+{% macro trash_icon() %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>{% endmacro %}
+{# Variety and its chips: how different the prompts the LLM writes are (a set's images, a film's clips), and what
+   changes or stays (core.variety). Each chip is a select drawn as a chip (chipSelect): saved with the form, and with
+   the run, so it comes back for the next generation and with More like this. #}
+{% macro variety_box(side, things) %}<div class="variety-box" id="{{ side }}VarietyBox">
+  <div class="options-subtitle"><label for="{{ side }}Variety">Variety</label>{{ hint_button(side ~ 'VarietyHelp', 'variety') }}</div>
+  <div class="field-help variety-help" id="{{ side }}VarietyHelp" hidden>
+    <div class="hint">How different the prompts the writer makes are from one {{ things }} to the next.</div>
+    <dl class="variety-terms">{% for name, what in variety_levels %}<dt>{{ name }}</dt><dd>{{ what }}</dd>{% endfor %}</dl>
+    <div class="hint">Each chip, tapped: once it varies (↻), twice it stays the same in every {{ things }} (=), a third time it's left to the writer. Kept ones are described in the same words each time.</div>
+    <dl class="variety-terms">{% for label, what in variety_hints %}<dt>{{ label|capitalize }}</dt><dd>{{ what }}</dd>{% endfor %}</dl>
+  </div>
+  <select id="{{ side }}Variety" name="variety" data-segmented>
+    <option value="slight">Slight</option><option value="mixed" selected>Mixed</option><option value="wide">Wide</option>
+  </select>
+  {% for heading, chips in variety_chip_groups %}<div class="variety-chips" role="group" aria-label="{{ heading }}: what changes and what stays from one {{ things }} to the next">
+    <span class="variety-chips-heading">{{ heading }}</span>{% for name, words in chips %}<select name="chip_{{ name }}" data-chip="{{ words|capitalize }}" aria-label="{{ words|capitalize }}"><option value="">{{ words|capitalize }}: up to the writer</option><option value="vary">{{ words|capitalize }}: varies</option><option value="keep">{{ words|capitalize }}: stays the same</option></select>{% endfor %}
+  </div>{% endfor %}
+</div>{% endmacro %}
+{#
+   Words per prompt (core.prompt_words): the number the LLM is given a range around, with what it comes to in tokens
+   (syncWords, shared.js). The image form starts at its usual; the video form is blank for each model's own length.
+#}
+{% macro words_box(side, w) %}<div class="words-box" id="{{ side }}WordsBox">
+  <div class="options-subsub"><label for="{{ side }}Words">Word count</label><span class="options-subsub-value"> · <span id="{{ side }}WordsValue">{{ w.usual }}</span></span></div>
+  <div class="hint words-tokens" id="{{ side }}WordsTokens"></div>
+  <div class="words-slider" style="--lo: {{ '%.1f' % ((w.suggested[0] - w.least) * 100 / (w.most - w.least)) }}%; --hi: {{ '%.1f' % ((w.suggested[1] - w.least) * 100 / (w.most - w.least)) }}%">
+    <input type="range" id="{{ side }}Words" name="words" min="{{ w.least }}" max="{{ w.most }}" step="10" value="{{ w.usual }}"{% if side == 'video' %} data-auto="{{ w.least }}"{% endif %} data-per-word="{{ w.per_word }}" data-per-version="{{ w.per_version }}" data-spread="{{ w.spread }}" data-suggested="{{ w.suggested[0] }}-{{ w.suggested[1] }}" aria-label="Words per prompt">
+    <div class="words-band" aria-hidden="true"><span>suggested</span></div>
+  </div>
+</div>{% endmacro %}
+{#
+   Visual (core/visuals.py): the wand by Prompt, where its (i) was, opens the wizard (visual-wizard.js) to pick a style (up
+   to three, blended), framing, camera angle, lighting and, for a film, camera movement. Each pick is a select the form
+   sends (visual_<step>, a blend's second and third visual_style_2 and _3), kept in presets like any field; one left
+   empty sends nothing. The Prompt's help shows at the top of the wizard.
+#}
+{% macro visual_box(side) %}<span class="visual-box" id="{{ side }}VisualBox"><button type="button" class="hint-toggle visual-wand" data-visual-open="{{ side }}" aria-haspopup="dialog" aria-controls="visualWizard" aria-label="Visual: style, framing, lens, composition and light" title="Visual: style, framing, lens, composition and light"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4-11 11 5 5 11-11-5-5z"/><path d="m12 7 5 5"/><path d="M19 2v3M17.5 3.5h3M5 3v2M4 4h2M20 15v2M19 16h2"/></svg></button>{% for step in visual_steps[side] %}{% for field in step.fields %}<select name="{{ field }}" data-visual="{{ step.name }}" data-native hidden aria-label="{{ step.heading }}{% if not loop.first %} {{ loop.index }}{% endif %}"><option value=""></option>{% for card in step.cards %}<option value="{{ card.id }}">{{ card.label }}</option>{% endfor %}</select>{% endfor %}{% endfor %}</span>{% endmacro %}
+{% macro visual_summary(side) %}<div class="visual-summary" id="{{ side }}VisualSummary" hidden></div>{% endmacro %}
+{% macro hint_button(target, label) %}<button type="button" class="hint-toggle" data-hint-target="{{ target }}" aria-controls="{{ target }}" aria-expanded="false" aria-label="About {{ label }}"><span class="res-info-mark" aria-hidden="true">i</span></button>{% endmacro %}
+{% macro field_heading(field, label, target) %}<div class="field-heading"><label for="{{ field }}">{{ label }}</label>{{ hint_button(target, label) }}</div>{% endmacro %}
+{% macro workflow_hint(side) %}<button type="button" class="hint-toggle" id="{{ side }}GuideLink" data-hint-target="{{ side }}WorkflowHelp" aria-controls="{{ side }}WorkflowHelp" aria-expanded="false" aria-label="About workflow"><span class="res-info-mark" aria-hidden="true">i</span></button>{% endmacro %}
+{% macro workflow_actions(side, box) %}
+<span class="workflow-actions" data-workflow-actions="{{ side }}"><button type="button" class="preset-open" id="{{ side }}PresetOpen" data-preset-open="{{ side }}" aria-haspopup="dialog" aria-controls="{{ side }}PresetDialog">Preset</button><button type="button" class="use-default" data-defaults="{{ box }}" hidden title="Reset to the workflow's default preset" aria-label="Reset to the workflow's default preset"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2 9M3 4v6h6"/></svg></button>{% if side == 'shorts' %}<button type="button" id="keepSectionsOpen" aria-pressed="false" aria-label="Keep generation sections open" title="Keep generation sections open"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-4 1-3 5-4-4 5-3zM10 14l-7 7M7 7l10 10"/></svg></button>{% endif %}</span>
+{% endmacro %}
+{# Resolution's heading: a tap grows a menu up out of it to pin the size for the model and mode (presets.js openSizeMenu). #}
+{% macro size_heading(side, field) %}<button type="button" class="res-heading" data-size-menu="{{ side }}" aria-haspopup="dialog" aria-controls="sizeMenu" aria-describedby="{{ field }}">Resolution<span class="res-pinned" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4z"/></svg></span></button>{% endmacro %}
+{% macro preset_controls(side) %}
+<dialog id="{{ side }}PresetDialog" class="panel-dialog preset-dialog" aria-labelledby="{{ side }}PresetTitle">
+<div class="panel-dialog-title" id="{{ side }}PresetTitle">{{ side|capitalize }} presets</div>
+<div class="panel-dialog-body">
+<!-- Each preset a line, as Finished lists what's done: a tap applies it (presets.js drawPresetList). -->
+<div class="preset-list" id="{{ side }}PresetList" role="listbox" aria-labelledby="{{ side }}PresetTitle"></div>
+<div class="preset-controls">
+  <select id="{{ side }}Preset" data-preset-side="{{ side }}" data-native hidden aria-label="Preset" title="Selecting a preset replaces settings and clears the prompt"><option value="">None</option></select>
+  <button type="button" class="preset-save" data-preset-save="{{ side }}" title="Save as preset" aria-label="Save as preset" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8V3"/></svg></button>
+  <button type="button" class="preset-default" data-preset-default="{{ side }}" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg></button>
+  <button type="button" class="preset-workflow-save" data-preset-workflow="{{ side }}" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4z"/></svg></button>
+  <button type="button" class="ghost icon-btn preset-delete" data-preset-delete="{{ side }}" title="Delete this preset" aria-label="Delete this preset" hidden>{{ trash_icon() }}</button>
+  <span id="{{ side }}PresetEditor" class="preset-editor" hidden>
+    <input id="{{ side }}PresetName" type="text" maxlength="80" placeholder="Preset name" aria-label="Preset name" autocomplete="off">
+    <button id="{{ side }}PresetConfirm" type="button" data-preset-confirm="{{ side }}">Save</button>
+    <button type="button" data-preset-cancel="{{ side }}">Cancel</button>
+  </span>
+  <span id="{{ side }}PresetFeedback" class="preset-feedback" role="status" aria-live="polite"></span>
+</div>
+<!-- Each workflow saved in ComfyUI as a preset of its own, by model family (presets.js drawWorkflowPresets). -->
+<details class="preset-workflows" id="{{ side }}PresetWorkflows" hidden>
+<summary>Workflow defaults <span id="{{ side }}PresetWorkflowCount"></span></summary>
+<div class="hint">Each workflow starts from its settings as saved in ComfyUI, and its model family's default preset where you've set one (its sampling and model files stay its own). The pin saves the form as the chosen workflow's own default. Beside each model family, pick one of your presets as its family default: every workflow of it without a default of its own starts from it, a new one too. Choosing a workflow applies its default, unless Settings, Models says to keep what you last set.</div>
+<div class="preset-list" id="{{ side }}PresetWorkflowList" role="listbox" aria-label="Workflow defaults"></div>
+</details>
+</div>
+<button type="button" class="panel-close" data-preset-close="{{ side }}">Close</button>
+</dialog>
+{% endmacro %}
+<div class="top">
+  <!-- The pages (Status, Generate, Output) and the rest behind the dots, at the top: on a phone, pinned there. -->
+  <div class="side-menu" id="sideMenu" role="menu" hidden></div>
+  <nav class="jump" id="jump" aria-label="Sections">
+    <span class="jump-glider" id="jumpGlider" aria-hidden="true" hidden></span>
+    <a href="#runCard" data-page="status" class="run">Status</a>
+    <a href="#optionsCard" data-page="generate">Generate</a>
+    <a href="#videosCard" data-page="output" id="jumpResults">Output</a>
+    <button type="button" class="jump-more" id="headToggle" aria-expanded="false" aria-controls="topIcons" aria-label="Finished, chat, log and settings" title="Finished, chat, log and settings"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+  </nav>
+  <div class="top-main" id="topMain" hidden>
+    <div class="head-strips" id="headStrips">
+      <div class="strip" id="runStrip" role="button" tabindex="0" aria-expanded="false" hidden>
+        <div class="strip-line"><div class="bar"><div id="runStripBar"></div></div><span class="strip-pct" id="runStripPct"></span><span class="strip-right" id="runStripRight"></span></div>
+        <div class="strip-more"><div class="strip-more-in">
+          <div class="strip-head"><b id="runStripText"></b><span id="runStripCount"></span></div>
+          <div class="hint strip-sub"><span id="runStripHint"></span><span id="runStripTotal"></span></div>
+        </div></div>
+      </div>
+      <div class="strip only-shorts" id="uploadStrip" role="button" tabindex="0" aria-expanded="false" hidden>
+        <div class="strip-line"><div class="bar"><div id="uploadStripBar"></div></div><span class="strip-pct" id="uploadStripPct"></span><span class="strip-right" id="uploadStripRight"></span></div>
+        <div class="strip-more"><div class="strip-more-in">
+          <div class="strip-head"><b id="uploadStripText"></b><span id="uploadStripCount"></span></div>
+          <div class="hint strip-sub"><span id="uploadStripHint"></span><span id="uploadStripTotal"></span></div>
+        </div></div>
+      </div>
+    </div>
+  </div>
+  <div class="top-icons" id="topIcons">
+  <!-- Power first (Restart with Force, Comfy with Force, Power with Log out), the other icons under it, smaller. -->
+    <div class="settings-actions power-row" id="powerRow">
+      <div class="settings-power settings-restart">
+        <button type="button" id="restartPanel" data-short-label="Restart" aria-label="Restart panel" aria-haspopup="menu" aria-expanded="false" title="First tap opens Force restart; tap again to restart the panel, to load new code. Not while a run or upload is going."><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span>Restart</span></button>
+        <div class="settings-menu" id="restartMenu" role="menu" aria-label="Restart options" hidden>
+          <button type="button" id="forceRestartPanel" data-short-label="Force" role="menuitem" title="Stops the run or upload going (the run waits in the queue, on hold) and restarts the panel at once. Tap twice. For when a run is stuck."><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Force</span></button>
+        </div>
+      </div>
+      <div class="settings-power settings-comfy">
+        <button type="button" id="restartComfy" aria-haspopup="menu" aria-expanded="false" aria-label="Restart ComfyUI" title="Start fresh: closes local ComfyUI processes, including work started outside the panel. Not while a panel run is going."><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9 2.5v3M15 2.5v3M9 18.5v3M15 18.5v3M2.5 9h3M2.5 15h3M18.5 9h3M18.5 15h3"/></svg><span>Comfy</span></button>
+        <div class="settings-menu" id="comfyMenu" role="menu" aria-label="ComfyUI restart options" hidden>
+          <button type="button" id="forceRestartComfy" role="menuitem" data-short-label="Force" aria-label="Force restart ComfyUI" title="Force restart ComfyUI (three taps): closes ComfyUI and starts it again even while a run is going or the panel thinks one is: that run fails, and is tried once more once ComfyUI is back. Use it when ComfyUI is stuck or has died."><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Force</span></button>
+        </div>
+      </div>
+      <div class="settings-power">
+        <button type="button" id="shutdown" aria-label="Shut down" aria-haspopup="menu" aria-expanded="false" title="First click opens Log out; click again to confirm shut down."><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg><span>Power</span></button>
+        <div class="settings-menu" id="shutdownMenu" role="menu" aria-label="Power options" hidden>
+          <a href="/logout" id="logout" role="menuitem" title="Log out on this device; the panel keeps running."><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg><span>Log out</span></a>
+        </div>
+      </div>
+    </div>
+    <div class="top-icons-row" id="topIconsRow">
+      <a href="#" id="settingsBtn" role="button" aria-haspopup="dialog" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
+    </div>
+    <div class="hint power-note" id="powerNote" role="status" hidden></div>
+  </div>
+</div>
+
+<div class="stick" id="stick">
+  <!-- Editing a queued job: a little row on top of the footer, to put it back unchanged. -->
+  <div class="edit-row" id="editRow" hidden><span>Editing a queued job</span><button type="button" class="start-later" id="cancelQueueEdit" title="Put it back where it was, unchanged" hidden>Cancel editing</button></div>
+  <div class="go-bar" id="goBar" hidden>
+    <div class="go-error" id="goError" role="alert" hidden></div>
+    <div class="go-eta" id="goBarEta"></div>
+    <button type="button" class="go-icon" id="goStickTop" aria-label="Add to top of queue" title="Add to top of queue: ahead of everything waiting"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14"/><path d="M12 20V9"/><path d="m7 13 5-5 5 5"/></svg></button>
+    <button type="button" class="go-icon" id="goStickLater" aria-label="Add to pending" title="Add to pending: waits until you start it"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></button>
+    <button type="button" id="goStick">Generate</button>
+    <div class="hint" id="formNote" hidden></div>
+    <div class="hint" id="estimateContinues" hidden></div>
+  </div>
+  <!-- On a phone, the generation sections, one shown at a time (accordions.js syncSectionBar). -->
+  <nav class="section-bar" id="sectionBar" aria-label="Generation sections" hidden><span class="jump-glider section-glider" id="sectionGlider" aria-hidden="true" hidden></span><div class="section-tabs" id="sectionTabs" role="tablist"></div></nav>
+</div>
+
+<div class="dashboard">
+<div class="card run-card" id="runCard" data-page="status">
+  <div class="run-status">
+  <div class="status-head" id="statusHead">
+    <div class="section-title">Status</div>
+    <div class="status">
+      <span class="dot" id="dot" role="status" aria-label="Idle"></span><span id="statusText">Idle</span>
+    </div>
+    <span class="status-times" id="statusTimes" hidden><span title="Started"><span role="img" aria-label="Started">◷</span> <span id="statusStarted"></span></span><span title="Duration"><span role="img" aria-label="Duration">⏱</span> <span id="statusDuration"></span></span></span>
+    <button type="button" class="comfy-status" id="comfyStatus" aria-haspopup="dialog" aria-label="ComfyUI: checking" title="ComfyUI: checking">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/>
+        <path d="M9 2.5v3M15 2.5v3M9 18.5v3M15 18.5v3M2.5 9h3M2.5 15h3M18.5 9h3M18.5 15h3"/></svg>
+      <span class="dot" id="comfyDot"></span>
+    </button>
+  </div>
+  <div class="status-loader" aria-hidden="true"><i></i><i></i><i class="bar-line"></i><i></i><i></i></div>
+  <div class="status-main">
+  <div class="hint gpu" id="gpuLine"></div>
+  <div class="current-work-wrap">
+  <button type="button" class="current-work" id="currentWork" aria-haspopup="dialog" title="What it renders with" hidden></button>
+  <div class="current-work-size" id="currentWorkSize" hidden><span id="currentWorkflow"></span><span id="currentResolution"></span></div>
+  </div>
+  <div class="nudge" id="nudge" role="button" tabindex="0" title="Make it: on Image, with your starred preset" hidden></div>
+  <div class="progress" id="runProgress" hidden>
+    <div class="strip-head"><b id="runProgressText"></b><span id="runProgressRight"></span></div>
+    <div class="hint eta-detail" id="etaDetail" hidden></div>
+    <div class="bar"><div id="runProgressBar"></div></div>
+  </div>
+  <div id="now" class="hidden">
+    <div class="stepper" id="stepper"></div>
+    <div class="hint status-lines" id="stageDetail"></div>
+    <div id="comfyNow" class="comfy-now hidden">
+      <div class="now-line"><b id="comfyLabel"></b><span class="time" id="comfySteps"></span></div>
+      <div class="bar"><div id="comfyBar"></div></div>
+      <div class="hint status-lines" id="comfyMeta"></div>
+    </div>
+  </div>
+
+  <div id="uploadBox" class="only-shorts" hidden>
+    <div class="status">
+      <span class="dot" id="uploadDot"></span>
+      <span id="uploadStatus"></span>
+      <button type="button" class="danger" id="stopUpload" hidden>Stop</button>
+    </div>
+    <div class="progress" id="uploadProgress" hidden>
+      <div class="strip-head"><b id="uploadProgressText"></b><span id="uploadProgressRight"></span></div>
+      <div class="bar"><div id="uploadProgressBar"></div></div>
+      <div class="hint status-lines" id="uploadProgressHint"></div>
+    </div>
+  </div>
+  <div class="run-actions" id="runActions" hidden>
+    <button type="button" id="skip" title="Pause this run: it goes back under Pending, to continue from where it got to">Pause run</button>
+    <button type="button" id="stop" title="Stop the run and the queue: nothing starts until you press Resume">Stop queue</button>
+  </div>
+  </div>
+  </div>
+  <div class="run-tabs">
+  <div class="status-queue" id="queueBox">
+    <div class="queue-pending" id="queuePending" hidden>
+      <div class="queue-pending-head"><b id="queuePendingText"></b><span id="queuePendingPct"></span></div>
+      <div class="bar"><div id="queuePendingBar"></div></div>
+    </div>
+    <div class="queue" id="warningRuns" hidden></div>
+    <div class="queue" id="runQueue" data-lane="run" data-title="Queue" hidden></div>
+    <div class="queue" id="stoppedRuns" hidden></div>
+    <div class="queue" id="failedRuns" hidden></div>
+    <div class="queue only-shorts" id="uploadQueue" data-lane="upload" data-title="Uploads" hidden></div>
+  </div>
+  <div class="status-toggles" id="statusToggles">
+    <button type="button" class="status-toggle" id="queueToggle">Queue</button>
+    <button type="button" class="status-toggle panel-icon" id="chatToggle" aria-haspopup="dialog" aria-label="Chat" title="Chat with a local model (not while a generation runs)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M8 9h8M8 12h5"/></svg><span class="icon-label">Chat</span></button>
+    <button type="button" class="status-toggle panel-icon" id="logToggle" aria-haspopup="dialog" aria-label="Log" title="Log"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg><span class="icon-label">Log</span></button>
+    <button type="button" class="status-toggle panel-icon empty" id="finishedToggle" aria-haspopup="dialog" aria-label="Finished" title="Finished" disabled><span id="finishedCount" aria-hidden="true"></span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span class="icon-label" id="finishedLabel">Finished</span></button>
+    <button type="button" class="status-toggle panel-icon" id="quotaToggle" aria-haspopup="dialog" aria-label="Quota" title="Quota"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16M6 17v-5M12 17V7M18 17V4"/></svg><span class="icon-label">Quota</span></button>
+  </div>
+  <details class="log-box" id="logBox">
+    <summary>Log</summary>
+    <div class="log-panes" id="logPanes">
+      <div class="log-tools">
+        <span class="log-seg" role="group" aria-label="How much of the log to show">
+          <button type="button" class="log-chip" id="logSummary" aria-pressed="true" title="Each clip and the stock footage on one line, long prompts shortened. Tap a line to open it">Summary</button>
+          <button type="button" class="log-chip" id="logDetailed" aria-pressed="false" title="Every line, as it was printed">Detailed</button>
+        </span>
+        <span class="log-filters" role="group" aria-label="What the log shows">
+          <span class="log-filters-label" aria-hidden="true">Show</span>
+          <button type="button" class="log-chip" id="logComfy" aria-pressed="true" title="What ComfyUI is doing, and how long each part took">ComfyUI</button>
+          <button type="button" class="log-chip" id="logProblems" aria-pressed="false" title="Only the stages, warnings and errors">Errors only</button>
+        </span>
+      </div>
+      <div class="q-group">Generation</div>
+      <div class="log" id="log"><span class="empty-log">No run yet.</span></div>
+      <div class="q-group only-shorts" id="uploadLogTitle" hidden>Upload</div>
+      <div class="log only-shorts" id="uploadLog" hidden><span class="empty-log">No upload yet.</span></div>
+    </div>
+  </details>
+  <div class="status-foot">
+  <details class="finished" id="finished" hidden open>
+    <summary id="finishedTitle" hidden></summary>
+    <div class="hint results" id="finishedList"></div>
+    <div class="finished-foot" id="finishedFoot" hidden><button type="button" class="finished-clear" id="finishedClear" title="Clear Finished: what was made stays">Clear</button></div>
+  </details>
+  </div>
+  <div class="run-quota" id="runQuota"></div>
+  </div>
+</div>
+
+<div class="options-col" id="optionsCard" data-page="generate">
+<!-- The side to make on: a desktop has no footer to choose it from, so it is here, at the top of Generate. -->
+<div class="generation-header">
+<div class="switch generate-switch" role="tablist" aria-label="Pipeline">
+  <button type="button" id="switchShorts" data-pipeline="shorts" role="tab">Shorts<span class="dot on hidden"></span></button>
+  <button type="button" id="switchVideo" data-pipeline="video" role="tab">Video<span class="dot on hidden"></span></button>
+  <button type="button" id="switchImage" data-pipeline="image" role="tab">Image<span class="dot on hidden"></span></button>
+</div>
+</div>
+<form class="card pipeline-form only-shorts" id="formShorts">
+  <div class="form-col">
+      <div class="workflow-in" id="workflowBox">
+        <div class="workflow-head"><span class="field-heading"><label for="workflow">Workflow</label>{{ workflow_hint('shorts') }}</span>{{ workflow_actions('shorts', 'shortsOptionsBox') }}</div>
+        <div class="field-help" id="shortsWorkflowHelp" hidden><div class="hint" id="shortsWorkflowHint">Choose the ComfyUI workflow used to render the Shorts.</div></div>
+        <select id="workflow" name="workflow">
+          <option value="">LTX23_I2V_T2V_shorts</option>
+        </select>
+      </div>
+
+    <details class="section" id="formTopic" open>
+      <summary class="section-title">Setup</summary>
+      <label for="runs">Amount</label>
+      <div class="count-stepper">
+        <button type="button" id="runsDown" aria-label="Fewer videos">−</button>
+        <input id="runs" name="runs" type="number" min="1" max="10" value="1" inputmode="numeric">
+        <button type="button" id="runsUp" aria-label="More videos">+</button>
+      </div>
+      <label for="avatarSize">Resolution</label>
+      <select id="avatarSize" name="avatar_size">
+        {% for value, label in avatar_sizes %}{% set sides = value.split('x') %}<option value="{{ value }}"{% if value == default_avatar_size %} selected{% endif %}>{{ label }} · {{ "%.3f"|format(sides[0]|int * sides[1]|int / 1000000) }} MP</option>{% endfor %}
+      </select>
+    </details>
+
+    <details class="section" id="shortsPrompt">
+      <summary class="section-title">Prompt <button type="button" class="clear-prompt" id="clearShortsPrompt" aria-label="Clear prompt" hidden>Clear</button></summary>
+      {{ field_heading('topic', 'Prompt', 'shortsPromptHelp') }}
+      <div class="field-help" id="shortsPromptHelp" hidden><div class="hint">Leave empty for an AI pick. Topics already made aren't repeated.</div></div>
+      <textarea id="topic" name="topic" data-prompt inputmode="none" placeholder="e.g. Why the Sahara was once green" autocomplete="off"></textarea>
+      <div id="shortsH3Box" hidden>
+        <label class="check"><input type="checkbox" id="shortsH3Enabled"><span>Enable OpenH3-IR</span></label>
+        <select id="shortsH3Mode" name="h3_enhance" hidden>
+          <option value="off">Off</option>
+          <option value="render">Enhance before each clip</option>
+        </select>
+        <div id="shortsH3CreativityBox" hidden>
+          <label for="shortsH3Creativity">Creativity</label>
+          <select id="shortsH3Creativity" name="h3_creativity">
+            <option value="restrained">Restrained</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="bold">Bold</option>
+            <option value="extreme">Extreme</option>
+          </select>
+        </div>
+      </div>
+      <div id="shortsNegativeSlot" class="negative-slot"></div>
+    </details>
+    <details class="section" id="shortsOptions" hidden>
+      <summary class="section-title">Workflow</summary>
+      <div id="shortsOptionsBox"></div>
+    </details>
+  </div>
+
+  <div class="form-col">
+    <details class="section" id="formAvatar">
+      <summary class="section-title">Avatar</summary>
+      <label for="voice">Narrator</label>
+      <select id="voice" name="voice">
+        {% for value, label in voices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+      {{ field_heading('avatar_clips', 'When she appears', 'avatarClipsHelp') }}
+      <div class="field-help" id="avatarClipsHelp" hidden><div class="hint"><b>Auto</b> gives her the opening and the scenes with the weakest stock footage.</div></div>
+      <select id="avatar_clips" name="avatar_clips">
+        <option value="auto">Auto — opens the video, then the scenes with the weakest stock footage</option>
+        <option value="3">Opens the video + 2 middle scenes (3 clips)</option>
+        <option value="2">2 middle scenes only (2 clips)</option>
+        <option value="0">No avatar — stock footage only</option>
+      </select>
+
+      <div id="avatarOpts">
+        <div id="clipsSlider">
+          <div class="range-head"><label>Clips per video</label><output id="clipsText"></output></div>
+          <div class="range" id="clipsRange">
+            <div class="fill"></div>
+            <input type="range" name="avatar_clips_min" min="1" max="9" value="3" aria-label="Fewest clips per video">
+            <input type="range" name="avatar_clips_max" min="1" max="9" value="5" aria-label="Most clips per video">
+          </div>
+        </div>
+        <div class="range-head"><label>Clip length</label><output id="secondsText"></output></div>
+        <div class="range" id="secondsRange">
+          <div class="fill"></div>
+          <input type="range" name="avatar_seconds_min" min="2" max="10" value="3" aria-label="Shortest clip in seconds">
+          <input type="range" name="avatar_seconds_max" min="2" max="10" value="6" aria-label="Longest clip in seconds">
+        </div>
+        <div class="hint" id="avatarMix"></div>
+
+        <label for="avatar_style">Style</label>
+        <select id="avatar_style" name="avatar_style">
+          <option value="lipsync">Speaks the line (lip-sync)</option>
+          <option value="reaction">Silent reactions</option>
+        </select>
+
+        <label for="shortsSeed">Seed</label>
+        <div class="seed-line">
+          <input id="shortsSeed" name="seed" inputmode="numeric" autocomplete="off" placeholder="Random" pattern="[0-9]*">
+          <button type="button" class="ghost" data-seed-pick="shortsSeed" title="Pick a random seed to keep" aria-label="Pick a random seed to keep"></button>
+          <button type="button" class="ghost" data-seed-clear="shortsSeed" title="Back to random" aria-label="Back to a random seed every time">✕</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="section" id="formPublish">
+      <summary class="section-title">Publish</summary>
+      <label class="check">
+        <input type="checkbox" name="upload" id="upload">
+        <span>Upload to YouTube when done
+        </span>
+      </label>
+      {{ field_heading('privacy', 'Privacy', 'publishHelp') }}
+      <div class="field-help" id="publishHelp" hidden><div class="hint">YouTube forces uploads from an unverified Google app to private.</div></div>
+      <select id="privacy" name="privacy">
+        <option value="public" selected>Public</option>
+        <option value="unlisted">Unlisted — anyone with the link</option>
+        <option value="private">Private — only you</option>
+      </select>
+    </details>
+
+  </div>
+
+</form>
+
+<form class="card pipeline-form only-video" id="formVideo">
+  <input type="hidden" id="videoPromptWriterModel" name="prompt_writer_model" value="">
+    <div class="workflow-in">
+      <div class="workflow-head"><span class="field-heading"><label for="videoWorkflow">Workflow</label>{{ workflow_hint('video') }}</span>{{ workflow_actions('video', 'videoOptionsBox') }}</div>
+      <div class="field-help" id="videoWorkflowHelp" hidden><div class="hint" id="videoWorkflowHint">The image boxes below change to what it takes.</div></div>
+      <select id="videoWorkflow" name="workflow">
+        <option value="">LTX23_I2V_T2V</option>
+      </select>
+    </div>
+
+  <details class="section" id="videoGeneration" open>
+    <summary class="section-title">Setup</summary>
+    <div class="image-boxes" id="imageBoxes"></div>
+    <button type="button" class="ghost" id="addImage" aria-label="Add another image" title="Add another image" hidden>+</button>
+    <div class="hint" id="imagesHint" hidden></div>
+
+    <div id="mediaSection" hidden>
+      <div class="image-boxes" id="mediaBoxes"></div>
+      <button type="button" class="ghost" id="addMedia" aria-label="Add another reference video or audio clip" title="Add another reference video or audio clip" hidden>+</button>
+      <div class="hint" id="mediaHint"></div>
+    </div>
+
+    <div class="audio-line">
+    {{ field_heading('audioMode', 'Audio', 'audioHelp') }}
+    <select id="audioMode" name="audio_mode">
+      <option value="none">None</option>
+      <option value="file">Upload a file</option>
+      <option value="text">Text to speech</option>
+    </select>
+    </div>
+    <div class="field-help" id="audioHelp" hidden><div class="hint" id="audioHint" hidden>The film is as long as the audio. A workflow with Load Audio gets it per clip.</div></div>
+    <div id="audioFileBox" class="hidden">
+      <label for="audioFile">Audio file</label>
+      <input id="audioFile" name="audio_file" type="file" accept="audio/*,video/*">
+    </div>
+    <div id="narrationBox" class="hidden">
+      <label for="narration">What to say</label>
+      <textarea id="narration" name="narration" data-prompt inputmode="none" placeholder="The film is voiced with this, and its shots follow it."></textarea>
+      <label for="videoVoice">Voice</label>
+      <select id="videoVoice" name="voice">
+        {% for value, label in voices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+
+    <div class="res-block" id="videoResBlock">
+    <div class="range-head">{{ size_heading('video', 'sizePreset') }}<output class="resolution-size" id="videoPixelSize"></output></div>
+    <div class="resolution-line">
+    <select id="sizePreset">
+      <option value="">Same shape as image 1</option>
+      <optgroup label="Aspect ratio">
+        {% for value, label in image_aspects %}{% set wh = value.split(':') %}<option value="{{ value }}">{{ shape_mark(wh[0]|int, wh[1]|int) }} {{ label }}</option>{% endfor %}
+      </optgroup>
+      <optgroup label="Landscape 16:9">
+        {% for name, width, height in size_presets %}<option value="{{ width }}x{{ height }}">{{ name }} ({{ width }}x{{ height }}) · {{ "%.3f"|format(width * height / 1000000) }} MP</option>{% endfor %}
+      </optgroup>
+      <optgroup label="Portrait 9:16">
+        {% for name, width, height in size_presets %}<option value="{{ height }}x{{ width }}">{{ name }} ({{ height }}x{{ width }}) · {{ "%.3f"|format(width * height / 1000000) }} MP</option>{% endfor %}
+      </optgroup>
+      <option value="custom">Custom size</option>
+    </select>
+    <span class="aspect-box" id="videoAspectBox" aria-hidden="true"></span>
+    </div>
+    <input id="size" name="size" placeholder="Such as 1280x736, rounded to multiples of 32" autocomplete="off" style="margin-top:8px" hidden>
+    <div id="videoLatentBox" hidden>
+      <div class="range-head res-sub"><button type="button" class="res-info" id="videoLatentInfo" aria-expanded="false" aria-controls="videoLatentHint" title="What it does"><span>Latent upscale</span><span class="res-info-mark" aria-hidden="true">i</span></button><output class="resolution-size" id="videoLatentSize"></output></div>
+      <div class="hint res-hint" id="videoLatentHint" hidden></div>
+      <select id="videoLatentUpscale" name="opt_latent_upscale" aria-label="Latent upscale" disabled></select>
+      <input type="hidden" id="videoLatentMp" name="opt_latent_upscale_mp" value="1" disabled>
+      <div class="latent-custom open" id="videoLatentCustom" hidden>
+        <button type="button" class="latent-custom-head" id="videoLatentCustomToggle" aria-expanded="true">Custom settings</button>
+        <div class="latent-custom-body">
+        <div class="option-row"><label for="videoLatentDenoise">Denoise</label>
+          <input type="number" id="videoLatentDenoise" name="opt_latent_upscale_denoise" min="0.05" max="1" step="0.05" value="0.5" disabled></div>
+        <div class="option-row"><label for="videoLatentSteps">Refine steps</label>
+          <input type="number" id="videoLatentSteps" name="opt_latent_upscale_steps" min="1" max="12" step="1" value="3" disabled></div>
+        <div class="option-row"><label for="videoLatentSampler">Refine sampler</label>
+          <select id="videoLatentSampler" name="opt_latent_upscale_sampler" disabled></select></div>
+        <label class="check"><input type="hidden" name="opt_latent_upscale_chunking" value="0" id="videoLatentChunkingOff" disabled><input type="checkbox" id="videoLatentChunking" name="opt_latent_upscale_chunking" value="1" checked disabled><span>Temporal chunking (less VRAM)</span></label>
+        </div>
+      </div>
+      <div class="hint res-note" id="videoLatentNote" hidden></div>
+    </div>
+    <div class="count-stepper mp-stepper" id="videoMegapixelsBox">
+      <button type="button" id="videoMegapixelsDown" aria-label="0.1 megapixels fewer">−</button>
+      <span class="mp-field" role="button" tabindex="0" id="videoMegapixelsValue" aria-label="Megapixels"></span>
+      <button type="button" id="videoMegapixelsUp" aria-label="0.1 megapixels more">+</button>
+    </div>
+    <div class="hint res-note" id="videoResNote" hidden></div>
+    </div>
+
+    <div id="durationBox">
+    <div class="range-head" style="margin-top:12px"><label for="duration">Film length</label><output id="durationText"></output></div>
+    <div class="count-stepper">
+      <button type="button" id="durationDown" aria-label="Reduce film length by 5 seconds">−</button>
+      <input id="duration" name="duration" type="number" min="{{ film_limits[0] }}" max="{{ film_limits[1] }}" step="1" value="{{ film_limits[2] }}" inputmode="numeric">
+      <button type="button" id="durationUp" aria-label="Increase film length by 5 seconds">+</button>
+    </div>
+    </div>
+    <!-- Variations, in place of Film length: how many times the clip is made, each saved as a video of its own. -->
+    <div class="stepper-line" id="variationsBox" hidden style="margin-top:12px">
+      <label for="videoVariations">Variations</label>
+      <div class="count-stepper">
+        <button type="button" id="videoVariationsDown" aria-label="Fewer variations">−</button>
+        <input id="videoVariations" name="variations" type="number" min="1" max="{{ most_variations }}" value="4" inputmode="numeric" disabled>
+        <button type="button" id="videoVariationsUp" aria-label="More variations">+</button>
+      </div>
+    </div>
+    <div class="range-head" style="margin-top:12px"><label>Clip length</label><span class="clip-length-actions"><output id="videoClipText"></output><button type="button" class="clip-fixed" id="videoClipFixedButton" aria-label="Fixed clip length" aria-pressed="false" title="Fixed clip length"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg></button></span></div>
+    <div class="range" id="videoClipRange">
+      <div class="fill"></div>
+      <input type="range" min="5" max="10" value="5" aria-label="Shortest clip in seconds">
+      <input type="range" min="5" max="10" value="10" aria-label="Longest clip in seconds">
+    </div>
+    <input id="videoClipSeconds" name="clip_seconds" hidden>
+    <input id="videoClipFixed" name="clip_fixed" type="checkbox" hidden>
+    <div class="hint" id="videoClipFixedHint" hidden>Film length is rounded to whole clips. Audio may be trimmed or padded with silence.</div>
+
+    <div id="connectionBox">
+      {{ field_heading('clipRelationship', 'How clips relate', 'clipRelationshipHelp') }}
+      <div class="field-help" id="clipRelationshipHelp" hidden><div class="hint">For LLM-planned clips. Exact prompt repeats your wording; OpenH3-IR may still refine each clip. Continuous takes still continue physically. Variations aren't a film: each is the clip made again, saved as its own video, and only they use Variety.</div></div>
+      <select id="clipRelationship" name="clip_relationship">
+        <option value="progressive">One story: each clip moves it forward</option>
+        <option value="related">Related scenes: distinct moments in the same world</option>
+        <option value="variations">Variations: the same clip made again, each saved as its own video</option>
+      </select>
+      <div class="field-heading"><label for="start">How clips connect</label><button type="button" class="hint-toggle" id="connectGuideLink" data-guide="clip_connection" aria-haspopup="dialog" aria-controls="modelGuide" aria-label="About how clips connect" title="About how clips connect"><span class="res-info-mark" aria-hidden="true">i</span></button></div>
+      <select id="start" name="start">
+        <option id="startChain" value="chain">One continuous take: each clip starts on the last frame of the one before</option>
+        <option value="image">Separate moments: each clip starts on your image, with a fade between</option>
+        <option id="startDirector" value="director">Continuous take: H3 Motion Director (one image)</option>
+        <option id="startMultishot" value="multishot">Continuous take: H3 Multishot</option>
+        <option id="startInfinite" value="infinite">Continuous clips: H3 Infinite continuation (video and sound carry on)</option>
+      </select>
+      <select id="startUnavailable" aria-label="How clips connect" disabled hidden>
+        <option>Separate moments: clips are generated independently, with a fade between</option>
+      </select>
+      <select id="startVariations" aria-label="How clips connect" disabled hidden>
+        <option>Separately: each starts on your image, and plays on its own</option>
+      </select>
+      <div id="multishotOptions" hidden>
+        <label class="check"><input type="checkbox" name="h3_first_frame" id="h3FirstFrame"><span>Use image 1 as the first frame as well as a subject reference</span></label>
+        {{ field_heading('h3MultishotSteps', 'Multishot sampling steps', 'multishotHelp') }}
+        <div class="field-help" id="multishotHelp" hidden><div class="hint">One fixed clip length and one seed for the entire take. Stopping or editing requires rendering the whole take again. Reference video, reference audio, preview runs and OpenH3-IR are not available in this mode. Multishot uses its own sampling defaults and steps above, not the original workflow's sampler settings.</div></div>
+        <input id="h3MultishotSteps" name="h3_multishot_steps" type="number" min="1" max="50" value="20">
+      </div>
+    </div>
+    <input type="hidden" name="start" id="startSingle" value="image" disabled>
+
+  </details>
+
+  <details class="section" id="videoPromptSection">
+    <summary class="section-title">Prompt</summary>
+    <label for="videoPromptMode">Prompt</label>
+    <select id="videoPromptMode" name="prompt_mode" data-segmented>
+      <option value="llm">LLM</option>
+      <option value="direct">Exact prompt</option>
+    </select>
+    <div id="videoLlmBox">
+    <select id="llm" name="llm" aria-label="Prompt model">
+      {% for llm in llms %}<option value="{{ llm.name }}" {% if not llm.ready %}disabled{% endif %}{% if llm.name == default_llm %} selected{% endif %}>{{ llm.label }}{% if not llm.ready %} (no key in .env){% endif %}</option>{% endfor %}
+    </select>
+    <div id="videoLocalModelBox" hidden>
+      <select id="videoLocalModel" class="local-model-select" name="local_model" aria-label="Local prompt model">
+        {% for model in local_models %}<option value="{{ model.id }}"{% if model.id == settings.local_llm_model %} selected{% endif %}>{{ model.label }}{% if model.vision %}-v{% endif %}</option>{% endfor %}
+      </select>
+    </div>
+    </div>
+    <div class="prompt-label-row"><span class="field-heading"><label for="prompt" id="videoPromptLabel">Prompt</label>{{ visual_box('video') }}</span><span class="prompt-actions" hidden><button type="button" id="clearVideoPrompt" aria-label="Clear video prompt">Clear</button><button type="button" class="prompt-write" id="writeVideoPrompt" aria-label="Write video prompt" title="Write prompt" disabled></button></span>
+    </div>
+    <div class="field-help" id="videoPromptHelp" hidden><div class="hint" id="videoPromptHint">A sentence or two is enough.</div></div>
+    {{ visual_summary('video') }}
+    <div class="prompt-writing" id="videoPromptWriting"><textarea id="prompt" name="prompt" data-prompt inputmode="none" placeholder="e.g. A storm rolls in over the harbour and the fishing boats race home"></textarea><div class="prompt-progress-track"><div class="prompt-progress" id="videoPromptProgress" hidden></div></div><div class="prompt-eta" id="videoPromptEta" role="status" hidden></div></div>
+    <div class="err" id="videoPromptWriteError" role="alert" hidden></div>
+    <button type="button" class="generated-prompts" data-generated-prompts hidden></button>
+    <div id="videoH3Box" hidden>
+      <label class="check"><input type="checkbox" id="videoH3Enabled"><span>Enable OpenH3-IR</span></label>
+      <div id="videoH3CreativityBox" hidden>
+        <details class="h3-help"><summary>OpenH3-IR</summary><div class="hint">Before review uses the original images; before each clip uses its actual start frame. Local enhancement can take several minutes per clip.</div></details>
+        <label for="videoH3Mode">When to enhance</label>
+        <select id="videoH3Mode" name="h3_enhance">
+          <option value="off" hidden>Off</option>
+          <option value="review">Enhance before review</option>
+          <option value="render">Enhance before each clip</option>
+        </select>
+        <label for="videoH3Creativity">Creativity</label>
+        <select id="videoH3Creativity" name="h3_creativity">
+          <option value="restrained">Restrained</option>
+          <option value="balanced" selected>Balanced</option>
+          <option value="bold">Bold</option>
+          <option value="extreme">Extreme</option>
+        </select>
+      </div>
+    </div>
+    <!-- Words per prompt and Variety, then the negative prompt under them. -->
+    <div id="videoWriterExtras" class="writer-extras">
+      {{ words_box('video', video_words) }}
+      {{ variety_box('video', 'clip') }}
+    </div>
+    <div id="videoNegativeSlot" class="negative-slot"></div>
+  </details>
+
+  <details class="section" id="videoOptions" hidden>
+    <summary class="section-title">Workflow</summary>
+    <div id="videoOptionsBox"></div>
+  </details>
+
+  <details class="section" id="videoHow">
+    <summary class="section-title">Tests &amp; misc</summary>
+    <div class="options-box tests-box" id="videoComparisons" aria-label="Comparisons">
+      <div class="tests-group" id="videoLoraTests">
+        <div class="options-subtitle">LoRA</div>
+        <div class="tests-line"><label class="check"><input type="checkbox" name="lora_strength_test" id="videoLoraStrengthTest"><span>LoRA Strength test</span></label><div class="count-stepper">
+          <button type="button" data-lora-step="videoLoraTestStep" data-step="-1" aria-label="Smaller strength increment">−</button>
+          <input type="number" name="lora_test_step" id="videoLoraTestStep" min="0.05" max="2" step="0.05" value="0.1" aria-label="LoRA strength increment">
+          <button type="button" data-lora-step="videoLoraTestStep" data-step="1" aria-label="Larger strength increment">+</button>
+        </div></div>
+        <label class="check"><input type="checkbox" name="lora_style_test" id="videoLoraStyleTest"><span>LoRA Style test</span></label>
+        <div class="hint" data-lora-test-hint></div>
+      </div>
+    </div>
+    <label class="check" id="videoReviewBox"><input type="checkbox" name="review" id="review"><span>Let me read the prompts before rendering</span></label>
+    <label class="check not-shorts" id="previewRunLabel"><input type="checkbox" name="try_first" id="previewRun"><span>Preview run</span></label>
+    <label for="videoSeed">Seed</label>
+    <div class="seed-line">
+      <input id="videoSeed" name="seed" inputmode="numeric" autocomplete="off" placeholder="Random" pattern="[0-9]*">
+      <button type="button" class="ghost" id="videoSeedSame" data-seed-same="videoSeed" aria-pressed="false" disabled></button>
+      <button type="button" class="ghost" data-seed-pick="videoSeed" title="Pick a random seed to keep" aria-label="Pick a random seed to keep"></button>
+      <button type="button" class="ghost" data-seed-clear="videoSeed" title="Back to random" aria-label="Back to a random seed every time">✕</button>
+    </div>
+
+  </details>
+</form>
+
+<form class="card pipeline-form only-image" id="formImage">
+  <input type="hidden" id="imagePromptWriterModel" name="prompt_writer_model" value="">
+    <div class="workflow-in">
+      <div class="workflow-head"><span class="field-heading"><label for="imageModel">Image model</label>{{ workflow_hint('image') }}</span>{{ workflow_actions('image', 'imageOptionsBox') }}</div>
+      <div class="field-help" id="imageWorkflowHelp" hidden><div class="hint">Choose the model; Mode, at the top of Setup, picks what it does. A look of one of its workflows is a preset.</div><div class="hint" id="imageWorkflowHint" hidden></div></div>
+      <select id="imageModel" aria-label="Model"></select>
+      <!-- The workflow itself, as runs, presets and comparisons name it: Model and Mode set it. -->
+      <div hidden><select id="imageWorkflow" name="workflow" aria-label="Workflow">
+        <option value="">Automatic: edits if you give it an image, otherwise from text</option>
+      </select></div>
+    </div>
+
+  <details class="section" id="imageGeneration" open>
+    <summary class="section-title">Setup</summary>
+    <div id="imageWorkflowModeBox" hidden>
+      <div id="imageFamilyModeRow" hidden><label for="imageFamilyMode">Mode <button type="button" class="hint-toggle" data-hint-target="imageFamilyModeHint" aria-controls="imageFamilyModeHint" aria-expanded="false" aria-label="About Mode"><span class="res-info-mark" aria-hidden="true">i</span></button></label>
+        <div class="hint" id="imageFamilyModeHint" hidden>T2I: a picture from the prompt alone. I2I: image 1 redrawn as a whole, Denoise saying how far. Inpaint: only what you paint on image 1 is redrawn. Edit: the model changes image 1 as the prompt tells it. R2I: a new picture that uses your images as references. Expand: image 1 grown past its edges.</div>
+        <div id="imageFamilyModeSlot"></div></div>
+      <!-- The workflow's own way of working (text2image, image2image, inpaint), as Mode sets it. -->
+      <div id="imageWorkflowModeSlot" hidden></div>
+    </div>
+    <div id="imageSourcesHome"><div id="imageSources"></div></div>
+    <button type="button" class="ghost" id="addSource" aria-label="Add another image" title="Add another image" hidden>+</button>
+    <!-- Inpaint: what to redraw, painted on image 1, under its box. -->
+    <div id="inpaintBox" hidden style="margin-top:8px">
+      <button type="button" class="ghost" id="paintInpaint">Paint what to redraw</button>
+      <input type="file" name="inpaint_mask" id="inpaintMask" accept="image/png" hidden>
+    </div>
+    <div id="imageModeBox" hidden>
+      {{ field_heading('imageMode', 'What to do with the images', 'imageModeHelp') }}
+      <div class="field-help" id="imageModeHelp" hidden><div class="hint" id="imageModeHint"></div></div>
+      <select id="imageMode" name="image_mode">
+        <option value="edit">Edit</option>
+        <option value="compose">R2I</option>
+        <option value="areas">Inpaint</option>
+        <option value="expand">Expand</option>
+      </select>
+    </div>
+    <div id="areasBox" hidden>
+      <button type="button" class="ghost" id="paintAreas">Paint what to change</button>
+      <div class="hint" id="areasHint">Nothing painted yet.</div>
+      <input type="hidden" name="areas" id="areasJson">
+      <input type="file" name="areas_mask" id="areasMask" accept="image/png" hidden>
+    </div>
+    <div id="expandBox" hidden>
+      <div class="row expand-row">
+        <div><label for="expandLeft">Left</label><input id="expandLeft" name="expand_left" type="number" min="0" value="0" inputmode="numeric"></div>
+        <div><label for="expandTop">Top</label><input id="expandTop" name="expand_top" type="number" min="0" value="0" inputmode="numeric"></div>
+        <div><label for="expandRight">Right</label><input id="expandRight" name="expand_right" type="number" min="0" value="0" inputmode="numeric"></div>
+        <div><label for="expandBottom">Bottom</label><input id="expandBottom" name="expand_bottom" type="number" min="0" value="0" inputmode="numeric"></div>
+      </div>
+      <select id="expandUnits" name="expand_units" aria-label="Expand by">
+        <option value="percent">Percent of the image</option>
+        <option value="pixels">Pixels</option>
+      </select>
+      <div class="hint" id="expandHint"></div>
+    </div>
+    <div id="detailBox" hidden>
+      <label for="imageDetail">How the other images are shown</label>
+      <select id="imageDetail" name="detail">
+        <option value="standard">Standard: about 1 MP each, more room for the result</option>
+        <option value="full">Full: at their own size</option>
+      </select>
+    </div>
+
+    <div class="res-block" id="imageResBlock">
+    <div id="imageSizeBox">
+      <div class="range-head">{{ size_heading('image', 'imageAspect') }}<output class="resolution-size" id="imagePixelSize"></output></div>
+      <div class="resolution-line">
+          <select id="imageAspect" name="aspect" aria-label="Aspect ratio or screen">
+            <option value="image">Same as the image</option>
+            <optgroup label="Aspect ratio">
+              {% for value, label in image_aspects %}{% set wh = value.split(':') %}<option value="{{ value }}">{{ shape_mark(wh[0]|int, wh[1]|int) }} {{ label }}</option>{% endfor %}
+            </optgroup>
+            <optgroup label="Desktop">
+              {% for name, width, height in image_desktop_sizes %}<option value="{{ width }}x{{ height }}">{{ name }} ({{ width }}x{{ height }}) · {{ "%.3f"|format(width * height / 1000000) }} MP</option>{% endfor %}
+            </optgroup>
+            <optgroup label="Phone">
+              {% for name, width, height in image_phone_sizes %}<option value="{{ width }}x{{ height }}">{{ name }} ({{ width }}x{{ height }}) · {{ "%.3f"|format(width * height / 1000000) }} MP</option>{% endfor %}
+            </optgroup>
+            <option value="custom">Exact size</option>
+          </select>
+        <span class="aspect-box" id="imageAspectBox" aria-hidden="true"></span>
+      </div>
+      <input id="imageSize" name="size" placeholder="Such as 1920x1080" autocomplete="off" style="margin-top:8px" hidden>
+    </div>
+    <div id="imageUpscaleBox" hidden>
+      <div class="range-head res-sub"><button type="button" class="res-info" id="imageUpscaleInfo" aria-expanded="false" aria-controls="imageUpscaleHint" title="What it does"><span>Upscale</span><span class="res-info-mark" aria-hidden="true">i</span></button><output class="resolution-size" id="imageUpscaleSize"></output></div>
+      <div class="hint res-hint" id="imageUpscaleHint" hidden></div>
+      <div class="hint warn-note" id="imageUpscaleProblem" role="status" hidden></div>
+      <select id="imageUpscale" name="opt_image_upscale" aria-label="Upscale" disabled></select>
+      <div class="option-row" id="imageUpscaleFactorRow" hidden style="margin-top:8px"><label for="imageUpscaleFactor">Size</label>
+        <select id="imageUpscaleFactor" name="upscale_factor" class="option-choice" title="Where it ends: its own size (SeedVR2 restores it there), or 2, 3 or 4 times it."><option value="1">Same size</option><option value="2" selected>2×</option><option value="3">3×</option><option value="4">4×</option><option value="exact">Exact size</option></select></div>
+      <input id="imageUpscaleEnd" name="upscale_end" placeholder="Such as 3000x2000" aria-label="Exact size it ends at" autocomplete="off" style="margin-top:8px" hidden>
+      <div class="option-row" id="imageUpscaleDenoiseRow" hidden style="margin-top:8px"><label>Denoise</label>
+        <div class="count-stepper" title="SeedVR2's latent noise: none restores it as it is; a little more draws more detail in.">
+          <button type="button" id="imageUpscaleDenoiseDown" aria-label="0.01 less denoise">−</button>
+          <span class="mp-field" id="imageUpscaleDenoiseValue" aria-live="polite">0</span>
+          <button type="button" id="imageUpscaleDenoiseUp" aria-label="0.01 more denoise">+</button>
+        </div>
+        <input type="hidden" id="imageUpscaleDenoise" name="opt_image_upscale_denoise" value="0" disabled></div>
+      <div class="option-row" id="imageUpscaleModelRow" hidden style="margin-top:8px"><label for="imageUpscaleModel">SeedVR2 model</label>
+        <select id="imageUpscaleModel" name="opt_image_upscale_model" class="option-choice" disabled title="Sharp: the same 7B model trained for crisper detail. ComfyUI downloads it the first time (about 16 GB)."><option value="standard">Standard</option><option value="sharp">Sharp</option></select></div>
+      <div class="toggle-line" id="imageUpscaleSupersampleRow" hidden><button type="button" class="btn toggle" id="imageUpscaleSupersampleButton" aria-pressed="false" title="Made at twice the size it ends at, then halved to it: finer detail at that size">Supersample</button><input type="checkbox" id="imageUpscaleSupersample" name="opt_image_upscale_output" value="supersample" hidden disabled></div>
+      <input type="hidden" id="imageUpscaleFinal" name="opt_image_upscale_size" disabled>
+      <input type="hidden" id="imageUpscaleScale" name="opt_image_upscale_scale" disabled>
+      <input type="hidden" id="imageUpscaleMp" name="opt_image_upscale_mp" disabled>
+    </div>
+    <div class="count-stepper mp-stepper" id="imageMegapixelsBox">
+          <input type="hidden" id="imageMegapixels" name="megapixels" value="image">
+          <button type="button" id="imageMegapixelsDown" aria-label="0.1 megapixels fewer">−</button>
+          <span class="mp-field" role="button" tabindex="0" id="imageMegapixelsValue" aria-label="Megapixels"></span>
+          <button type="button" id="imageMegapixelsUp" aria-label="0.1 megapixels more">+</button>
+        </div>
+    <div class="hint res-note" id="imageResNote" hidden></div>
+    </div>
+    <!-- Amount and Denoise: each its name and its stepper on one line. -->
+    <div class="stepper-line" id="imageCountRow">
+      <label for="imageCount">Amount</label>
+      <div class="count-stepper">
+        <button type="button" id="imageCountDown" aria-label="Fewer images">−</button>
+        <input id="imageCount" name="count" type="number" min="1" max="{{ image_most_written }}" value="1" inputmode="numeric" data-most="{{ image_most }}" data-most-written="{{ image_most_written }}">
+        <button type="button" id="imageCountUp" aria-label="More images">+</button>
+      </div>
+    </div>
+    <!-- I2I's Denoise, last in Setup, where the Mode is I2I or Inpaint (workflow-options.js syncImageWorkflowMode). -->
+    <div class="stepper-line" id="imageWorkflowDenoiseRow" hidden><label for="imageWorkflowDenoise">Denoise <button type="button" class="hint-toggle" data-hint-target="imageWorkflowDenoiseHint" aria-controls="imageWorkflowDenoiseHint" aria-expanded="false" aria-label="About Denoise"><span class="res-info-mark" aria-hidden="true">i</span></button></label>
+      <div class="count-stepper">
+        <button type="button" id="imageWorkflowDenoiseDown" aria-label="Less denoise">−</button>
+        <input type="number" id="imageWorkflowDenoise" inputmode="decimal" disabled>
+        <button type="button" id="imageWorkflowDenoiseUp" aria-label="More denoise">+</button>
+      </div>
+    </div>
+    <div class="hint" id="imageWorkflowDenoiseHint" hidden>How far I2I strays from image 1: about 0.3 keeps its layout and colours, 0.6 keeps the composition and redraws the rest, 1 makes a new picture. Inpaint uses it for the painted part.</div>
+  </details>
+
+  <details class="section" id="imagePromptSection">
+    <summary class="section-title">Prompt</summary>
+    <label for="imagePromptMode">Prompt</label>
+    <select id="imagePromptMode" name="prompt_mode" data-segmented>
+      <option value="llm">LLM</option>
+      <option value="direct">Exact prompt</option>
+    </select>
+    <div id="imageLlmBox">
+      <select id="imageLlm" name="llm" aria-label="Prompt model">
+        {% for llm in image_llms %}<option value="{{ llm.name }}" {% if not llm.ready %}disabled{% endif %}{% if llm.name == default_llm %} selected{% endif %}>{{ llm.label }}{% if not llm.ready %} (no key in .env){% endif %}</option>{% endfor %}
+      </select>
+      <div id="imageLocalModelBox" hidden>
+        <select id="imageLocalModel" class="local-model-select" name="local_model" aria-label="Local prompt model">
+          {% for model in local_models %}<option value="{{ model.id }}"{% if model.id == settings.local_llm_model %} selected{% endif %}>{{ model.label }}{% if model.vision %}-v{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <div id="imageToPromptSlot"></div>
+    </div>
+    <div class="prompt-label-row"><span class="field-heading"><label for="imagePrompt" id="imagePromptLabel">Prompt</label>{{ visual_box('image') }}</span><span class="prompt-actions" hidden><button type="button" id="clearImagePrompt" aria-label="Clear image prompt">Clear</button><button type="button" class="prompt-write" id="writeImagePrompt" aria-label="Write image prompt" title="Write prompt" disabled></button></span><span class="prompt-source" id="imagePromptSource" hidden><label class="check" role="button" tabindex="0" title="The set's brief or this picture's own detailed prompt in the box"><span data-source="brief">Brief</span>&nbsp;/&nbsp;<span data-source="detailed">Detailed</span></label></span><span class="i2p-box" id="imageI2pBox"><label class="check" title="Show the LLM a picture to write more like it: the workflow never gets it"><input type="checkbox" id="imageI2p" name="i2p"><span>I2P</span></label></span>
+    </div>
+    <div class="field-help" id="imagePromptHelp" hidden>
+      <div class="hint" id="imagePromptHint"></div>
+      <div class="hint" id="imageHowDirect" hidden>Your prompt goes in as it is, so each image differs only by its seed.</div>
+    </div>
+    <div id="imageLookSlot" hidden></div>
+    {{ visual_summary('image') }}
+    <div class="prompt-writing" id="imagePromptWriting"><textarea id="imagePrompt" name="prompt" data-prompt inputmode="none"></textarea><div class="prompt-progress-track"><div class="prompt-progress" id="imagePromptProgress" hidden></div></div><div class="prompt-eta" id="imagePromptEta" role="status" hidden></div></div>
+    <div class="err" id="imagePromptWriteError" role="alert" hidden></div>
+    <button type="button" class="generated-prompts" data-generated-prompts hidden></button>
+    <!-- Words per prompt and Variety, then the negative prompt under them. -->
+    <div id="imageWriterExtras" class="writer-extras">
+      {{ words_box('image', image_words) }}
+      {{ variety_box('image', 'image') }}
+    </div>
+    <div id="imageNegativeSlot" class="negative-slot"></div>
+  </details>
+
+
+  <details class="section" id="imageOptions" hidden>
+    <summary class="section-title">Workflow</summary>
+    <div id="imageOptionsBox"></div>
+  </details>
+
+  <details class="section" id="imageHow">
+    <summary class="section-title">Tests &amp; misc</summary>
+    <div class="options-box tests-box" id="imageComparisons" aria-label="Comparisons">
+      <!-- Upscale image's: each upscaler in turn on each image (panel/image.py UPSCALER_TEST). -->
+      <div class="tests-group" id="imageUpscaleTests" hidden>
+        <div class="options-subtitle">Upscalers</div>
+        <label class="check"><input type="checkbox" name="upscaler_test" id="imageUpscalerTest"><span>Upscaler test</span></label>
+        <div class="hint">Each image upscaled with Fast, UltraSharp, SeedVR2 and SeedVR2 Sharp, side by side in the set, with the Output and Denoise above.</div>
+      </div>
+      <div class="tests-group" id="imageLoraTests">
+        <div class="options-subtitle">LoRA</div>
+        <div class="tests-line"><label class="check"><input type="checkbox" name="lora_strength_test" id="imageLoraStrengthTest"><span>LoRA Strength test</span></label><div class="count-stepper">
+          <button type="button" data-lora-step="imageLoraTestStep" data-step="-1" aria-label="Smaller strength increment">−</button>
+          <input type="number" name="lora_test_step" id="imageLoraTestStep" min="0.05" max="2" step="0.05" value="0.1" aria-label="LoRA strength increment">
+          <button type="button" data-lora-step="imageLoraTestStep" data-step="1" aria-label="Larger strength increment">+</button>
+        </div></div>
+        <label class="check"><input type="checkbox" name="lora_style_test" id="imageLoraStyleTest"><span>LoRA Style test</span></label>
+        <div class="hint" data-lora-test-hint></div>
+      </div>
+      <!-- The files it runs, each installed one in turn (core/file_tests.py): offered for those the workflow can switch. -->
+      <div class="tests-group" id="imageFileTests">
+        <div class="options-subtitle">Model files</div>
+        <label class="check"><input type="checkbox" name="model_test" id="imageModelTest"><span>Model test</span></label>
+        <label class="check"><input type="checkbox" name="encoder_test" id="imageEncoderTest"><span>Text encoder test</span></label>
+        <label class="check"><input type="checkbox" name="vae_test" id="imageVaeTest"><span>VAE test</span></label>
+        <div class="hint" id="imageFileTestHint"></div>
+      </div>
+      <div class="tests-group" id="imageWorkflowTests">
+        <div class="options-subtitle">Workflows</div>
+        <label class="check"><input type="checkbox" name="workflow_test_t2i" id="imageWorkflowTestT2i"><span>All text-to-image workflows</span></label>
+        <label class="check"><input type="checkbox" name="workflow_test_edit" id="imageWorkflowTestEdit"><span>All edit workflows</span></label>
+        <div class="hint" id="imageWorkflowTestHint"></div>
+      </div>
+      <div class="tests-group" id="imageLlmTests">
+        <div class="options-subtitle">Prompt models</div>
+        <label class="check"><input type="checkbox" name="llm_test" id="imageLlmTest"><span>All LLMs</span></label>
+        <div class="hint" id="imageLlmTestHint"></div>
+      </div>
+    </div>
+    <label class="check" id="imageReviewBox"><input type="checkbox" name="review" id="imageReview"><span>Let me read the prompts before rendering</span></label>
+    <label for="imageSeed">Seed</label>
+    <div class="seed-line">
+      <input id="imageSeed" name="seed" inputmode="numeric" autocomplete="off" placeholder="Random" pattern="[0-9]*">
+      <button type="button" class="ghost" id="imageSeedSame" data-seed-same="imageSeed" aria-pressed="false" disabled></button>
+      <button type="button" class="ghost" data-seed-pick="imageSeed" title="Pick a random seed to keep" aria-label="Pick a random seed to keep"></button>
+      <button type="button" class="ghost" data-seed-clear="imageSeed" title="Back to random" aria-label="Back to a random seed every time">✕</button>
+    </div>
+    <label class="check" id="transparentBox" hidden>
+      <input type="checkbox" name="transparent" id="imageTransparent">
+      <span>Transparent background<span class="hint">Only the subject is made, and the PNG keeps the rest see-through.</span></span>
+    </label>
+  </details>
+</form>
+
+</div>
+
+<div class="side" data-page="quota">
+<div class="card" id="quotaCard">
+  <div class="section-title">Quota today</div>
+  <div id="quota"></div>
+  <div class="hint"><span id="quotaReset"></span> Gemini and YouTube are counted from this app's own calls.</div>
+</div>
+</div>
+
+<div class="card videos-card" id="videosCard" data-page="output">
+  <div class="choose-banner" id="chooseBanner" hidden><span id="chooseBannerText"></span><button type="button" class="ghost" id="chooseCancel">Cancel</button></div>
+  <div class="output-filter-line not-shorts">
+    <button type="button" class="collections-toggle" id="collectionsToggle" aria-expanded="true" aria-controls="collections" title="Collections" aria-label="Collections" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="14" height="12" rx="2"/><path d="M7 5h12a2 2 0 0 1 2 2v9"/></svg></button>
+    <div class="switch output-kinds" id="outputKinds" role="tablist" aria-label="Show">
+      <span class="kinds-thumb" id="kindsThumb" aria-hidden="true"></span><button type="button" role="tab" data-kind="image">Images</button><button type="button" role="tab" data-kind="both">Both</button><button type="button" role="tab" data-kind="video">Videos</button>
+    </div>
+  </div>
+  <div class="vhead">
+    <div class="tabs only-shorts">
+      <button type="button" id="tabOutput" class="active">Ready (<span id="countOutput">0</span>)</button>
+      <button type="button" id="tabUploaded">Uploaded (<span id="countUploaded">0</span>)</button>
+    </div>
+    <button type="button" class="ghost" id="openFolder" title="Open this tab's folder in File Explorer." {% if not can_open_folders %}hidden{% endif %}>Open folder</button>
+    <button type="button" class="only-shorts" id="uploadAll" {% if not can_upload %}disabled title="Set the YouTube keys in .env first (run scripts/authorize_youtube.py once)."{% endif %}>Upload all</button>
+  </div>
+  <div class="output-loader" aria-hidden="true">
+    <div><i class="thumb"></i><div class="lines"><i></i><i></i><i></i></div></div>
+    <div><i class="thumb"></i><div class="lines"><i></i><i></i><i></i></div></div>
+    <div><i class="thumb"></i><div class="lines"><i></i><i></i><i></i></div></div>
+  </div>
+  <div class="collections not-shorts" id="collections" hidden></div>
+  <div class="carousel only-shorts" id="videos"></div>
+  <div class="not-shorts" id="imageSets"></div>
+  <div class="cnav only-shorts" id="cnav" hidden>
+    <button type="button" id="prevVid" aria-label="Previous video">‹</button>
+    <span id="vidPos"></span>
+    <button type="button" id="nextVid" aria-label="Next video">›</button>
+  </div>
+</div>
+</div>
+
+<div class="form-actions" id="formActions" hidden>
+  <div class="btns">
+    <button type="button" id="go">Generate</button>
+  </div>
+  <div class="go-under">
+    <button type="button" class="start-later" id="goTop" title="Into the queue ahead of everything waiting">Add to top of queue</button>
+    <button type="button" class="start-later" id="goLater" title="Into Pending, to start when you start it">Add to pending</button>
+  </div>
+  <div class="err" id="formError" hidden></div>
+  <div class="estimate" id="estimate" hidden>
+    <div class="estimate-line"><span id="estimateTotal"></span><span id="estimateDetail"></span></div>
+  </div>
+</div>
+
+<dialog id="shotsDialog"><div id="shotsBody"></div></dialog>
+<dialog id="promptDetail" class="panel-dialog prompt-detail" aria-labelledby="promptDetailTitle">
+  <div class="panel-dialog-title" id="promptDetailTitle">Detailed prompt</div>
+  <div class="prompt-detail-stages" id="promptDetailStages" hidden></div>
+  <div class="prompt-detail-text" id="promptDetailText" tabindex="0"></div>
+  <div class="prompt-detail-actions">
+    <div class="prompt-detail-left">
+      <button type="button" class="copy-btn" id="promptDetailYours" aria-pressed="false" aria-label="Show your prompt" title="Your prompt" hidden></button>
+      <button type="button" class="copy-btn" id="promptDetailCopy" aria-label="Copy detailed prompt" title="Copy detailed prompt"></button>
+    </div>
+    <button type="button" class="panel-close" id="promptDetailClose" autofocus>Close</button>
+  </div>
+</dialog>
+<dialog id="modelGuide" class="panel-dialog model-guide" aria-labelledby="modelGuideTitle">
+  <div class="panel-dialog-title" id="modelGuideTitle">About the model</div>
+  <div class="model-guide-body" id="modelGuideBody" tabindex="0"></div>
+  <div class="model-guide-actions"><button type="button" class="panel-close" id="modelGuideClose" autofocus>Close</button></div>
+</dialog>
+<dialog id="tempDialog" class="panel-dialog temp-dialog" aria-labelledby="tempTitle">
+  <div class="panel-dialog-title" id="tempTitle">System information</div>
+  <div class="panel-dialog-body">
+  <div class="temp-section-title">Temperatures</div>
+  <div class="temp-ranges" role="group" aria-label="Time range">
+    <button type="button" data-hours="1" aria-pressed="false">1 h</button><button type="button" data-hours="6" aria-pressed="true">6 h</button><button type="button" data-hours="24" aria-pressed="false">24 h</button><button type="button" data-hours="168" aria-pressed="false">7 d</button>
+  </div>
+  <div class="temp-tiles" id="tempTiles"></div>
+  <div class="temp-legend" aria-hidden="true"><span><i class="temp-key temp-key-gpu"></i>GPU</span><span><i class="temp-key temp-key-cpu"></i>CPU</span><span><i class="temp-key temp-key-band"></i>Shaded: lowest to highest</span><span><i class="temp-key temp-key-guard"></i>Heat guard</span></div>
+  <div class="temp-chart" id="tempChart"><div class="hint">Loading…</div></div>
+  <div class="temp-tip" id="tempTip" hidden></div>
+  <div class="hint" id="tempNote" hidden></div>
+  <div class="settings-row settings-actions-row temp-table-row"><button type="button" class="settings-action" id="tempTableOpen" aria-haspopup="dialog" aria-controls="tempTableDialog">Show as table</button></div>
+  <div class="temp-section-title">Storage</div>
+  <div class="disk" id="diskBox"><div class="hint">Checking…</div></div>
+  </div>
+  <button type="button" class="panel-close" id="tempClose" autofocus>Close</button>
+</dialog>
+<!-- The temperatures as a table, in a box of its own over System information. -->
+<dialog id="tempTableDialog" class="panel-dialog temp-table-dialog" aria-labelledby="tempTableTitle">
+  <div class="panel-dialog-title" id="tempTableTitle">Temperatures as a table</div>
+  <div class="panel-dialog-body"><table class="temp-table" id="tempTable"></table></div>
+  <button type="button" class="panel-close" id="tempTableClose">Close</button>
+</dialog>
+<dialog id="settingsDialog" class="panel-dialog settings-dialog" aria-labelledby="settingsTitle">
+  <div class="settings-head" id="settingsHead">
+    <div class="panel-dialog-title" id="settingsTitle">Settings</div>
+  </div>
+  <!-- Its sections, one shown at a time: a tap on one, or a swipe left or right (settings.js). -->
+  <div class="settings-tabs" id="settingsTabs" role="tablist" aria-label="Settings sections"><span class="jump-glider section-glider" id="settingsTabGlider" aria-hidden="true" hidden></span><button type="button" role="tab" data-settings-tab="general" aria-selected="true">General</button><button type="button" role="tab" data-settings-tab="machine" aria-selected="false">System</button><button type="button" role="tab" data-settings-tab="models" aria-selected="false">Models</button><button type="button" role="tab" data-settings-tab="theme" aria-selected="false">Theme</button><button type="button" role="tab" data-settings-tab="alerts" aria-selected="false" aria-label="Notifications">Alerts</button><button type="button" role="tab" data-settings-tab="workflows" aria-selected="false">Workflow sync</button></div>
+  <div class="panel-dialog-body settings-body">
+  <div class="hint settings-note" id="settingsNote" hidden></div>
+  <div class="settings-section" id="settingsSectionGeneral" data-settings-section="general" role="tabpanel" aria-label="General">
+  <label class="settings-check"><input type="checkbox" id="poweroff"><span>Shut down the PC when the queue is empty<small id="poweroffNote">This session only: it isn't saved. You get a minute to cancel it.</small></span></label>
+  <div class="settings-group"><span id="imageFormatTitle">Images saved as</span>{{ hint_button('imageFormatHelp', 'images saved as') }}</div>
+  <div class="hint" id="imageFormatHelp" hidden>For new images and upscales; those made before stay as they are. PNG and lossless WebP keep every pixel; WebP 95 changes them too little to see. Each keeps the workflow that made it, and with it its seed. Some apps and sites don't take WebP.</div>
+  <div class="settings-row"><select id="imageFormat" aria-labelledby="imageFormatTitle"><option value="png">PNG, fully compressed: about a third smaller</option><option value="webp_lossless">WebP, lossless: about 45% smaller</option><option value="webp95">WebP 95: about 90% smaller</option></select></div>
+  <div class="settings-group" id="binGroupTitle">Bin</div>
+  <div class="disk bin-usage" id="binUsage" hidden><div class="bar"><div id="binBar"></div></div><div class="disk-line"><span id="binUsed"></span><span id="binOutputs"></span></div></div>
+  <div class="settings-row settings-actions-row"><span class="hint" id="binNote">What you delete waits here 3 days, then goes for good.</span><button type="button" class="settings-action" id="binOpen" aria-haspopup="dialog" aria-controls="binDialog">{{ trash_icon() }}Open bin</button></div>
+  {% if can_start_dev %}<div class="settings-group">Development</div>
+  <div class="settings-row settings-actions-row dev-row"><span class="dev-state" id="devState" role="status" aria-live="polite">Checking…</span><span class="settings-buttons"><a class="settings-action" id="devClaude" href="https://claude.ai/code" target="_blank" rel="noopener">Open Claude</a> <button type="button" class="settings-action" id="devStart">Start development</button></span></div>{% endif %}
+  </div>
+  <div class="settings-section" id="settingsSectionMachine" data-settings-section="machine" role="tabpanel" aria-label="System" hidden>
+  <div class="settings-row gpu-guard-actions"><span class="afterburner-state" id="afterburnerState" aria-live="polite"><span class="dot" id="afterburnerDot"></span><span id="afterburnerText">Afterburner: checking…</span></span><span class="afterburner-buttons"><select id="afterburnerProfile" aria-label="Profile to start or restart Afterburner with" title="The profile Start and Restart use. Picked by hand, it stays until a run starts or ends.">{% for n in range(1, 6) %}<option value="{{ n }}">Profile {{ n }}</option>{% endfor %}</select><button type="button" id="startAfterburner" title="Start MSI Afterburner with the profile beside it, if it isn't running. Never asks for administrator rights on the PC.">Start</button><button type="button" id="restartAfterburner" title="Close MSI Afterburner and start it again now with the profile beside it, whatever the temperature. Tap twice.">Restart Afterburner</button></span></div>
+  <div class="settings-row system-buttons"><button type="button" class="settings-action" id="openTemperatures" aria-haspopup="dialog" title="System information: GPU and CPU temperatures over time"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg>Temperatures</button></div>
+  <div class="settings-group" id="reserveTitle">Reserve free RAM</div>
+  <div class="reserve-row" role="group" aria-labelledby="reserveTitle">
+    <button type="button" id="reserveSet" hidden>Set</button>
+    <div class="count-stepper"><button type="button" id="reserveDown" aria-label="Less free RAM">−</button><span class="mp-field" id="reserveRamValue" aria-live="polite"></span><button type="button" id="reserveUp" aria-label="More free RAM">+</button></div>
+  </div>
+  <div class="settings-row settings-actions-row" id="reserveRestartRow" hidden><span class="hint">ComfyUI takes the new free RAM when it restarts.</span><button type="button" class="btn" id="reserveRestart">Restart ComfyUI</button></div>
+  <label class="settings-check"><input type="checkbox" id="lowPriority"><span>Run generation at lower priority<small>The pipeline and ComfyUI give way to your other programs, so the PC stays responsive while it renders.</small></span></label>
+  <div class="settings-group" id="gpuGuardTitle">GPU heat guard</div>
+  <label class="settings-check"><input type="checkbox" id="gpuGuard"><span>Restart MSI Afterburner when the GPU runs hot<small>Once above the restart temperature, Afterburner is restarted with the profile below, which brings its fan control back. Not again until the GPU has cooled down. On, Afterburner is also started whenever it isn't running, and switched to the generating profile while a run renders, back to the idle one once it's done.</small></span></label>
+  <div class="gpu-guard-grid" id="gpuGuardOptions" role="group" aria-labelledby="gpuGuardTitle">
+    <label for="gpuRestartAbove">Restart above</label><span class="gpu-temp"><input type="number" id="gpuRestartAbove" min="40" max="95" step="1" inputmode="numeric"><span>°C</span></span>
+    <label for="gpuRearmAt">Cool down to</label><span class="gpu-temp"><input type="number" id="gpuRearmAt" min="40" max="95" step="1" inputmode="numeric"><span>°C</span></span>
+    <label for="gpuProfile">Idle profile</label><select id="gpuProfile">{% for n in range(1, 6) %}<option value="{{ n }}">Profile {{ n }}</option>{% endfor %}</select>
+    <label for="gpuProfileGenerating">While generating</label><select id="gpuProfileGenerating">{% for n in range(1, 6) %}<option value="{{ n }}">Profile {{ n }}</option>{% endfor %}</select>
+  </div>
+  <div class="settings-row system-buttons"><button type="button" class="settings-action" id="openUrls" aria-haspopup="dialog" aria-controls="urlsDialog" title="The addresses the panel is reached at">URLs</button></div>
+  </div>
+  <div class="settings-section" id="settingsSectionModels" data-settings-section="models" role="tabpanel" aria-label="Models" hidden>
+  <div class="settings-row settings-actions-row quota-slot" id="quotaSlot"><span class="hint">Gemini's daily quota, model by model: how much is used, and when it resets.</span></div>
+  <div class="settings-group" id="localLlmTitle">Local LLM model</div>
+  <div class="settings-row"><select id="localLlmModel" aria-labelledby="localLlmTitle">{% for model in local_models %}<option value="{{ model.id }}">{{ model.label }}{% if model.vision %}-v{% endif %}</option>{% endfor %}</select></div>
+  <div class="settings-group"><span id="h3ModelTitle">OpenH3-IR model</span>{{ hint_button('h3ModelHelp', 'OpenH3-IR models') }}</div>
+  <div class="hint" id="h3ModelHelp" hidden>Qwen3 cannot analyze image or video references; choose Gemma for those.</div>
+  <div class="settings-row"><select id="h3Model" aria-labelledby="h3ModelTitle">{% for model in local_models %}<option value="{{ model.id }}">{{ model.label }}{% if model.vision %}-v{% endif %}</option>{% endfor %}</select></div>
+  <div class="settings-group"><span id="titlesTitle">Titles</span>{{ hint_button('titleSourceHint', 'titles') }}</div>
+  <div class="hint" id="titleSourceHint" hidden>Each new film and image set gets a short descriptive title from its prompt; its files are named by it too. With titles enabled, a local model selected for generation or used in the prompt editor also supplies the title. Without one, the choice below applies. Gemini uses one call per run; if it rejects the prompt, the local model titles it instead. Local model only never sends a prompt to Gemini. Either way the local model first frees ComfyUI's models and takes a little longer. If every one asked fails, it keeps its usual title.</div>
+  <div class="settings-row"><select id="titleSource" aria-labelledby="titlesTitle"><option value="off">Off: keep its usual title</option><option value="gemini">Gemini, the local model as fallback</option><option value="local">Local model only</option></select></div>
+  </div>
+  <div class="settings-section" id="settingsSectionTheme" data-settings-section="theme" role="tabpanel" aria-label="Theme" hidden>
+  <div class="settings-group" id="themeSettingTitle">Theme</div>
+  <button type="button" class="theme-picker" id="themePicker" aria-haspopup="dialog" aria-labelledby="themeSettingTitle themePicker"></button>
+  <label class="settings-check"><input type="checkbox" id="themeBoxes"><span>A box around each section<small>Off: the sections sit straight on the background, with no box of their own.</small></span></label>
+  <div class="settings-group">Progress bar</div>
+  <label class="settings-check"><input type="checkbox" id="statusProgress"><span>Progress in the Status button<small>On a phone, the footer's Status button fills as the run goes, with its percentage in the corner.</small></span></label>
+  <label class="settings-check"><input type="checkbox" id="topProgress"><span>Progress bar at the top<small>While something runs, a progress bar at the top of every page.</small></span></label>
+  <label class="settings-check" id="pinProgressRow"><input type="checkbox" id="pinProgress"><span>Pin the progress bar<small>Scrolled away from the top, the progress bar stays in sight, stretched along the top of the screen.</small></span></label>
+  <div class="settings-group">Pages on a phone</div>
+  <label class="settings-check"><input type="checkbox" id="pageSwipe"><span>Swipe between pages<small>On a phone, a swipe left or right goes to the next page, Status, Generate and Output round in a loop.</small></span></label>
+  <div class="settings-row page-animation-row" id="pageAnimationRow"><select id="pageAnimation" aria-label="How a swiped-to page comes in"><option value="push">Push: fades in from the side</option><option value="slide">Slide</option><option value="fade">Fade</option><option value="zoom">Zoom</option><option value="flip">Flip</option><option value="off">Off</option></select><select id="pageSpeed" aria-label="Page animation speed"><option value="slow">Slow</option><option value="normal">Normal</option><option value="fast">Fast</option></select></div>
+  </div>
+  <div class="settings-section" id="settingsSectionAlerts" data-settings-section="alerts" role="tabpanel" aria-label="Notifications" hidden>
+  <div class="push-hero" id="pushHero" data-state="checking">
+    <span class="push-bell" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
+    <span class="push-hero-text"><span class="push-hero-title">Notifications on this device</span><small id="pushState" role="status" aria-live="polite">Checking…</small></span>
+    <button type="button" class="push-switch" id="pushToggle" role="switch" aria-checked="false" aria-label="Notifications on this device" disabled><i></i></button>
+  </div>
+  <div class="push-sample" id="pushSample" aria-label="How the live one looks">
+    <div class="push-sample-head"><i class="push-badge" aria-hidden="true"></i><b>gen-center</b><span>· now</span></div>
+    <div class="push-sample-title">Image · Knight Resting in Wildflower Meadow</div>
+    <div class="push-sample-body">18 of 42 · Krea2 · No LoRA<br><span class="push-sample-bar">▰▰▰▰▱▱▱▱▱▱</span> 43% · 6 min left<br>Queue: 2 more · all done ~22:15</div>
+    <div class="push-sample-acts"><span>Open queue</span><span>Pause queue</span></div>
+  </div>
+  <div class="settings-group">Notifications</div>
+  <div class="push-kinds" id="pushKinds"></div>
+  <label class="settings-check"><input type="checkbox" id="pushPictures" checked><span>Show pictures<small>A finished set's last picture, in its notification.</small></span></label>
+  <div class="settings-row settings-actions-row"><span class="hint" id="pushNote" role="status" aria-live="polite"></span><button type="button" class="settings-action" id="pushTest" disabled>Send a test</button></div>
+  </div>
+  <div class="settings-section" id="settingsSectionWorkflows" data-settings-section="workflows" role="tabpanel" aria-label="Workflow sync" hidden>
+  <div class="settings-group">Default workflow</div>
+  <div class="settings-row"><label for="defaultShorts">Shorts</label><select id="defaultShorts" data-side="shorts"></select></div>
+  <div class="settings-row"><label for="defaultVideo">Video</label><select id="defaultVideo" data-side="video"></select></div>
+  <div class="settings-row"><label for="defaultImage">Image</label><select id="defaultImage" data-side="image"></select></div>
+  <div class="settings-group"><span id="editPresetTitle">Image edit (the pen in the viewer)</span>{{ hint_button('editPresetHelp', 'image edit presets') }}</div>
+  <div class="hint" id="editPresetHelp" hidden>The image preset Edit opens Generate with, the picture as image 1.</div>
+  <div class="settings-row"><select id="editPreset" aria-labelledby="editPresetTitle"></select></div>
+  <div class="settings-group" id="editVideoPresetTitle">Video from image (the pen in the viewer)</div>
+  <div class="settings-row"><select id="editVideoPreset" aria-labelledby="editVideoPresetTitle"></select></div>
+  <div class="settings-group"><span id="workflowSwitchTitle">Choosing a workflow</span>{{ hint_button('workflowSwitchHelp', 'choosing a workflow') }}</div>
+  <div class="hint" id="workflowSwitchHelp" hidden>Its default preset is the one you saved for it, else its settings as saved in ComfyUI with its model family's default preset on top. Presets, Workflow defaults lists them.</div>
+  <div class="settings-row"><select id="workflowSwitch" aria-labelledby="workflowSwitchTitle"><option value="default">Applies its default preset</option><option value="last">Keeps what you last set for it</option></select></div>
+  <div class="settings-group"><span id="loraRangeTitle">LoRA strength range</span>{{ hint_button('loraRangeHelp', 'LoRA strength range') }}</div>
+  <div class="hint" id="loraRangeHelp" hidden>The range shown first beside a style LoRA's strength. Choosing a LoRA brings its strength within it, and a LoRA strength test runs over it. Where a LoRA has only one of the two, that one is used.</div>
+  <div class="settings-row"><select id="loraRange" aria-labelledby="loraRangeTitle"><option value="author">Its author's, else our tested one</option><option value="tested">Our tested one, else its author's</option></select></div>
+  <div class="settings-group"><span>Models ComfyUI can load</span>{{ hint_button('workflowFamiliesHelp', 'models ComfyUI can load') }}</div>
+  <div class="hint" id="workflowFamiliesHelp" hidden>The model families ComfyUI can load a text encoder for, read from it by Refresh. A workflow of any of them is grouped and labelled by itself; one marked new isn't in core/model_families.py yet, so it's named from ComfyUI's own word for it.</div>
+  <div class="settings-row settings-actions-row"><span class="hint" id="workflowCheckWhen"></span><button type="button" class="settings-action" id="workflowCheckRefresh">Refresh from ComfyUI</button></div>
+  <div id="workflowFamilies" class="workflow-families"><span class="hint">Press Refresh to read them from ComfyUI.</span></div>
+  <details class="settings-fold" id="workflowCheckFold">
+  <summary class="settings-group">What the panel found in each workflow</summary>
+  <div class="hint" id="workflowCheckHelp">Each workflow saved in ComfyUI, its model family, and the node each input was found on. Where one is wrong, or a workflow can't be offered, add a tag to the right node's title in ComfyUI and save it there: <span id="workflowCheckTags"></span>. "gc:prompt.text" names the input too; "gc:keep" leaves a Load Image as saved. A tagged input is marked "tag".</div>
+  <div id="workflowCheck" class="workflow-check" aria-live="polite"></div>
+  </details>
+  </div>
+  </div>
+  <button type="button" class="panel-close" id="settingsClose">Close</button>
+</dialog>
+<!-- The addresses the panel is reached at: Settings, System's URLs. -->
+<dialog id="urlsDialog" class="panel-dialog urls-dialog" aria-labelledby="urlsTitle">
+  <div class="panel-dialog-title" id="urlsTitle">URLs</div>
+  <div class="panel-dialog-body settings-body">
+  <div class="settings-row url-row"><span class="url-name">Local</span><code>{{ phone_url }}</code><button type="button" class="copy-url" data-url="{{ phone_url }}">Copy</button></div>
+  {% if tailscale_url %}<div class="settings-row url-row"><span class="url-name">Tailscale</span><code>{{ tailscale_url }}</code><button type="button" class="copy-url" data-url="{{ tailscale_url }}">Copy</button></div>{% endif %}
+  {% if tailscale_problem %}<div class="hint">Tailscale: {{ tailscale_problem }}</div>{% endif %}
+  {% if app_url %}<div class="settings-row url-row"><span class="url-name">App</span><code>{{ app_url }}</code><button type="button" class="copy-url" data-url="{{ app_url }}">Copy</button></div>
+  <div class="hint">Open the App address in Chrome on your phone, then choose Install app (or Add to home screen) in its menu: the panel gets its own icon and opens full screen.</div>{% endif %}
+  {% if app_problem %}<div class="hint">App: {{ app_problem }}</div>{% endif %}
+  </div>
+  <button type="button" class="panel-close" id="urlsClose">Close</button>
+</dialog>
+<dialog id="themeDialog" class="panel-dialog" aria-labelledby="themeTitle">
+  <div class="panel-dialog-title" id="themeTitle">Choose a theme</div>
+  <div class="hint" id="themeNote" role="alert" hidden></div>
+  <div class="panel-dialog-body theme-list">
+    {% for id, theme in themes.items() %}
+    <button type="button" class="theme-choice" data-theme="{{ id }}" aria-pressed="{{ 'true' if settings.theme == id else 'false' }}">
+      <span class="theme-name">{{ theme[0] }}</span>
+      <span class="theme-swatches" aria-hidden="true">{% for color in [theme[1], theme[2], theme[3], theme[5], theme[7]] %}<i style="background: {{ color }}"></i>{% endfor %}</span>
+    </button>
+    {% endfor %}
+  </div>
+  <button type="button" class="panel-close" id="themeClose">Close</button>
+</dialog>
+<dialog id="panelDialog" class="panel-dialog" aria-labelledby="panelDialogTitle">
+  <div class="panel-dialog-title" id="panelDialogTitle"></div>
+  <div class="panel-dialog-body" id="panelDialogBody"></div>
+  <button type="button" class="panel-close" id="panelDialogClose">Close</button>
+</dialog>
+<dialog id="comfyDialog" class="panel-dialog run-facts" aria-labelledby="comfyDialogTitle">
+  <div class="panel-dialog-title" id="comfyDialogTitle">ComfyUI</div>
+  <dl class="run-facts-list" id="comfyFacts"></dl>
+  <div class="hint" id="comfyAdvice" hidden></div>
+  <button type="button" class="panel-close" id="comfyDialogClose">Close</button>
+</dialog>
+<dialog id="runFacts" class="panel-dialog run-facts" aria-labelledby="runFactsTitle">
+  <div class="panel-dialog-title" id="runFactsTitle"></div>
+  <dl class="run-facts-list" id="runFactsList"></dl>
+  <button type="button" class="panel-close" id="runFactsClose" autofocus>Close</button>
+</dialog>
+<dialog id="workflowDialog" class="panel-dialog run-facts workflow-view" aria-labelledby="workflowTitle">
+  <div class="panel-dialog-title" id="workflowTitle">Workflow</div>
+  <div class="hint" id="workflowNote"></div>
+  <dl class="run-facts-list" id="workflowOptions"></dl>
+  <div class="workflow-tools">
+    <button type="button" id="workflowCopy">Copy JSON</button>
+    <button type="button" id="workflowExpand">Expand all</button>
+  </div>
+  <div class="workflow-nodes" id="workflowNodes"></div>
+  <button type="button" class="panel-close" id="workflowClose">Close</button>
+</dialog>
+<dialog id="paintDialog" class="paint-dialog" aria-labelledby="paintDialogTitle">
+  <div class="paint-title" id="paintDialogTitle">Inpaint</div>
+  <div class="paint-error" id="paintError" role="alert" hidden></div>
+  <div class="paint-stage" id="paintStage">
+    <div class="paint-board" id="paintBoard">
+      <img id="paintImage" alt="Image 1" draggable="false">
+      <canvas id="paintCanvas"></canvas>
+    </div>
+    <button type="button" class="paint-fit" id="paintFit" title="Back to the whole image" hidden>Fit</button>
+  </div>
+  <div class="paint-bar paint-bar-mid">
+    <div class="paint-pop-wrap">
+      <button type="button" class="paint-icon" id="paintColourToggle" aria-haspopup="true" aria-expanded="false" title="Colour" aria-label="Colour"><span class="paint-dot" id="paintColourDot"></span></button>
+      <div class="paint-pop left" id="paintColourPop" hidden><div class="paint-colours" id="paintColours" role="radiogroup" aria-label="Colour"></div></div>
+    </div>
+    <button type="button" class="paint-prompts" id="paintPromptsOpen" aria-haspopup="dialog"><span class="paint-prompt-swatches" id="paintPromptSwatches"></span>Colour prompts</button>
+    <div class="paint-pop-wrap">
+      <button type="button" class="paint-icon" id="paintSizeToggle" aria-haspopup="true" aria-expanded="false" title="Brush size" aria-label="Brush size"><span class="paint-size-dot" id="paintSizeDot"></span></button>
+      <div class="paint-pop right" id="paintSizePop" hidden><input type="range" id="paintSize" min="1" max="20" value="5" aria-label="Brush size"></div>
+    </div>
+  </div>
+  <div class="paint-bar">
+    <div class="paint-group" role="radiogroup" aria-label="Tool">
+      <button type="button" class="paint-icon active" data-paint-tool="brush" title="Paint" aria-label="Paint"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.06 11.9l8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/></svg></button>
+      <button type="button" class="paint-icon" data-paint-tool="erase" title="Erase: rub paint out" aria-label="Erase"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg></button>
+      <button type="button" class="paint-icon" data-paint-tool="select" title="Select: tap a thing to paint all of it. Shift-click takes a part away." aria-label="Select"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></svg></button>
+    </div>
+    <div class="paint-group">
+      <button type="button" class="paint-icon" id="paintUndo" title="Undo" aria-label="Undo"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg></button>
+      <button type="button" class="paint-icon" id="paintClear" title="Clear all paint" aria-label="Clear all paint">{{ trash_icon() }}</button>
+    </div>
+  </div>
+  <div class="paint-actions">
+    <button type="button" class="panel-close" id="paintCancel">Close</button>
+    <button type="button" class="panel-close paint-save" id="paintDone">Save</button>
+  </div>
+</dialog>
+<dialog id="seedDialog" class="panel-dialog seed-dialog" aria-labelledby="seedDialogTitle">
+  <div class="panel-dialog-title" id="seedDialogTitle">Seed</div>
+  <div class="seed-line">
+    <input id="seedDialogValue" inputmode="numeric" autocomplete="off" placeholder="Random" aria-labelledby="seedDialogTitle">
+    <button type="button" class="ghost" id="seedDialogRoll" title="A new random seed" aria-label="A new random seed"></button>
+    <button type="button" class="ghost" id="seedDialogClear" title="Back to random" aria-label="Back to a random seed">✕</button>
+  </div>
+  <div class="hint">Empty: a new random seed each time it is made.</div>
+  <div class="err" id="seedDialogError" role="alert" hidden></div>
+  <div class="prompt-editor-foot seed-dialog-foot">
+    <button type="button" class="panel-close paint-save" id="seedDialogSave">Save</button>
+    <button type="button" class="panel-close" id="seedDialogCancel">Cancel</button>
+  </div>
+</dialog>
+<dialog id="promptEditor" class="panel-dialog prompt-editor" aria-labelledby="promptEditorTitle">
+  <div class="prompt-editor-head"><div class="prompt-editor-heading"><div class="panel-dialog-title" id="promptEditorTitle">Prompt</div><span class="prompt-editor-thinking" id="promptEditorThinking" aria-live="polite" hidden><span class="prompt-thinking-line" id="promptEditorThinkingPrevious" aria-hidden="true"></span><span class="prompt-thinking-line" id="promptEditorThinkingCurrent"></span></span></div><button type="button" id="promptEditorReset" aria-label="Restore original prompt" title="Restore the prompt from before enhancement" hidden></button><span class="hint" id="promptEditorCount" aria-live="polite"></span><span class="prompt-editor-turn" id="promptEditorTurn" hidden><button type="button" id="promptEditorPrev" aria-label="Previous prompt" title="Previous">&#8249;</button><button type="button" id="promptEditorNext" aria-label="Next prompt" title="Next">&#8250;</button></span></div>
+  <div class="prompt-editor-box">
+    <textarea id="promptEditorText" aria-labelledby="promptEditorTitle" spellcheck="true"></textarea>
+    <div class="prompt-progress-track"><div class="prompt-progress" id="promptEditorProgress" hidden></div></div>
+    <div class="prompt-editor-pages" id="promptEditorPages" hidden></div>
+  </div>
+  <div class="prompt-editor-foot">
+    <div class="prompt-writer-wrap" id="promptEditorWriterWrap">
+      <div class="paint-pop prompt-writer-menu left" id="promptEditorWriterMenu" role="menu" hidden></div>
+      <button type="button" class="prompt-copy prompt-enhance" id="promptEditorEnhance" aria-label="Enhance prompt" title="Choose a prompt writer" aria-haspopup="menu" aria-expanded="false" hidden></button>
+    </div>
+    <button type="button" class="prompt-copy" id="promptEditorCopy" aria-label="Copy" title="Copy"></button>
+    <button type="button" class="prompt-copy prompt-clear" id="promptEditorClear" aria-label="Clear" title="Clear"></button>
+    <span class="prompt-editor-gap"></span>
+    <button type="button" class="panel-close paint-save" id="promptEditorSave">Save</button>
+    <button type="button" class="panel-close" id="promptEditorCancel">Cancel</button>
+  </div>
+</dialog>
+<!-- Chat with a local model: the prompt editor's box, filling the screen (panel/chat.py). -->
+<dialog id="chatDialog" class="panel-dialog prompt-editor chat-dialog" aria-labelledby="chatTitle">
+  <div class="prompt-editor-head chat-head"><div class="prompt-editor-heading"><div class="panel-dialog-title" id="chatTitle">Chat</div><span class="prompt-editor-thinking" id="chatThinking" aria-live="polite" hidden><span class="prompt-thinking-line" id="chatThinkingPrevious" aria-hidden="true"></span><span class="prompt-thinking-line" id="chatThinkingCurrent"></span></span></div><span class="hint" id="chatNote" aria-live="polite"></span><div class="chat-context-wrap"><button type="button" class="chat-context" id="chatContext" aria-expanded="false" aria-controls="chatContextInfo" title="How much of the model's context this chat takes: tap for the parts"></button><div class="paint-pop chat-context-info" id="chatContextInfo" role="status" hidden></div></div></div>
+  <div class="prompt-editor-box chat-box">
+    <div class="chat-log" id="chatLog" role="log" tabindex="0"></div>
+    <div class="prompt-progress-track"><div class="prompt-progress" id="chatProgress" hidden></div></div>
+  </div>
+  <!-- The bottom, in the colour of the page's boxes: Clear, Sessions and the model; then where you type; then Close. -->
+  <div class="chat-bottom">
+    <!-- Clear on the left; the saved chats and the model replying in the middle, each list growing up out of it; a new chat on the right. -->
+    <div class="chat-foot">
+      <button type="button" class="prompt-copy prompt-clear icon-btn" id="chatClear" aria-label="Clear chat" title="Clear this chat: its messages and context go; the other chats stay under Sessions (tap twice)"></button>
+      <div class="chat-pickers">
+        <div class="chat-model-wrap">
+          <div class="paint-pop prompt-writer-menu chat-model-menu chat-sessions-menu" id="chatSessionsMenu" role="menu" aria-label="Saved chats" hidden></div>
+          <button type="button" class="chat-model chat-sessions" id="chatSessions" aria-haspopup="menu" aria-expanded="false" title="Saved chats: open one to carry on">Sessions</button>
+        </div>
+        <div class="chat-model-wrap">
+          <div class="paint-pop prompt-writer-menu chat-model-menu" id="chatModelMenu" role="menu" aria-label="Model" hidden></div>
+          <button type="button" class="chat-model" id="chatModel" aria-haspopup="menu" aria-expanded="false" title="The local model that replies: tap to change"></button>
+        </div>
+      </div>
+      <button type="button" class="prompt-copy icon-btn" id="chatNew" aria-label="New chat" title="New chat: this one stays under Sessions"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/><path d="M12 7.5v5M9.5 10h5"/></svg></button>
+    </div>
+    <!-- Editing one of your messages: sending replaces it, and what came after it. -->
+    <div class="chat-editing" id="chatEditing" hidden><span>Editing your message: sending replaces it and the replies after it.</span><button type="button" id="chatEditCancel">Cancel</button></div>
+    <!-- The images going with the next message, each with an x to take it off. -->
+    <div class="chat-attached" id="chatAttached" hidden></div>
+    <div class="chat-compose">
+      <textarea id="chatInput" rows="2" maxlength="16000" placeholder="Message" aria-label="Message"></textarea>
+      <div class="chat-compose-side">
+        <button type="button" class="chat-send" id="chatAttach" aria-label="Add an image" title="Add an image for the model to look at (models marked -v see images)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button type="button" class="chat-send" id="chatSend" aria-label="Send" title="Send"></button>
+      </div>
+      <input type="file" id="chatFile" accept="image/*" multiple hidden>
+    </div>
+    <button type="button" class="panel-close" id="chatClose">Close</button>
+  </div>
+  <!-- A message tapped: what can be done with it, where it was tapped. -->
+  <div class="paint-pop prompt-writer-menu chat-msg-menu" id="chatMsgMenu" role="menu" hidden></div>
+</dialog>
+<dialog id="paintPrompts" class="panel-dialog" aria-labelledby="paintPromptsTitle">
+  <div class="panel-dialog-title" id="paintPromptsTitle">Colour prompts</div>
+  <div class="paint-error" id="paintPromptsError" role="alert" hidden></div>
+  <div class="panel-dialog-body"><div class="paint-area-list" id="paintAreaList"></div></div>
+  <button type="button" class="panel-close" id="paintPromptsClose">Close</button>
+</dialog>
+<dialog id="imageViewer" class="viewer" aria-label="Image">
+  <img id="viewerImage" alt="">
+  <video id="viewerVideo" controls playsinline preload="none" hidden></video>
+  <span class="upscaled-badge" id="viewerUpscaled" role="img" aria-label="Upscaled" hidden></span>
+  <div class="viewer-bar">
+    <div class="viewer-head"><span class="viewer-count" id="viewerCount"></span><div class="viewer-title" id="viewerTitle"></div><span class="viewer-res" id="viewerRes"></span></div>
+    <div class="viewer-meta"><button type="button" id="viewerMeta" aria-expanded="false" aria-controls="viewerMetaDetails"></button><div class="viewer-meta-details" id="viewerMetaDetails" hidden></div></div>
+    <div class="viewer-tools" id="viewerTools">
+      <div class="viewer-tools-left">
+      <button type="button" class="icon-btn" id="viewerVariations" aria-label="Make it again" title="Make it again: the exact prompt and settings it was made with, in Generate (its seed too, if that was fixed)"></button>
+      <button type="button" class="icon-btn" id="viewerPrompts" aria-label="Detailed prompt" title="Detailed prompt, with your own a tap away"></button>
+      <button type="button" class="icon-btn" id="viewerClips" aria-label="Clips and prompt history" title="All clips in this video, with their prompt history" hidden></button>
+      <button type="button" class="icon-btn" id="viewerUpscale" aria-label="Upscale" title="Make this one bigger, as a new image in its set"></button>
+      <button type="button" class="icon-btn" id="viewerEdit" aria-label="Edit" title="Edit this one: it goes to Generate as image 1, with the edit preset chosen in Settings"></button>
+      </div>
+      <div class="viewer-tools-right">
+      <a class="icon-btn" id="viewerDownload" href="#" download aria-label="Download" title="Download"></a>
+      <button type="button" class="icon-btn del" id="viewerDelete" aria-label="Delete" title="Delete"></button>
+      </div>
+    </div>
+    <div class="viewer-actions">
+      <button type="button" class="viewer-grid" id="viewerGrid" aria-label="All of them" title="All of them, small: tap one to open it"></button>
+      <button type="button" class="plain viewer-use" id="viewerUse" hidden title="Put this in the box you're choosing for">Use</button>
+      <button type="button" class="plain" id="viewerClose">Close</button>
+      <button type="button" class="viewer-grid" id="viewerMove" aria-label="Move to a collection" title="Move it to a collection"></button>
+    </div>
+  </div>
+</dialog>
+<dialog id="editMenu" class="panel-dialog upscale-dialog edit-menu" aria-label="Edit">
+  <div class="upscale-head"><span>Edit</span></div>
+  <div class="upscale-methods">
+    <button type="button" data-edit-to="image" style="--side:var(--c-image)" title="Edit it on Image, with the edit preset chosen in Settings">Edit image</button>
+    <button type="button" data-edit-to="video" style="--side:var(--c-video)" title="A video from it on Video, with the video preset chosen in Settings">Make a video</button>
+  </div>
+</dialog>
+<dialog id="queuedDelete" class="panel-dialog upscale-dialog queued-delete" aria-labelledby="queuedDeleteHead">
+  <div class="upscale-head" id="queuedDeleteHead"><span>Still in the queue</span></div>
+  <div class="upscale-note" id="queuedDeleteText"></div>
+  <div class="upscale-methods">
+    <button type="button" data-queued-delete="delete" class="queued-delete-go">Take it out of the queue and delete</button>
+    <button type="button" data-queued-delete="keep">Keep it in the queue</button>
+  </div>
+</dialog>
+<!-- Resolution's menu, grown up out of its heading: pin the size for the model and mode, or use the one pinned. -->
+<dialog id="sizeMenu" class="panel-dialog upscale-dialog size-menu" aria-labelledby="sizeMenuTitle">
+  <div class="upscale-head"><span id="sizeMenuTitle">Resolution</span></div>
+  <div class="size-menu-now" id="sizeMenuNow"></div>
+  <div class="size-menu-pinned" id="sizeMenuPinned" hidden></div>
+  <div class="upscale-methods">
+    <button type="button" id="sizeMenuUse" hidden>Use the pinned resolution</button>
+    <button type="button" id="sizeMenuPin">Pin this resolution</button>
+  </div>
+</dialog>
+<dialog id="pillsMenu" class="panel-dialog upscale-dialog pills-menu" aria-label="Setup">
+  <div class="upscale-head pills-menu-head"><span>Setup</span></div>
+  <div class="pills open" id="pillsMenuBody"></div>
+</dialog>
+<dialog id="moveSheet" class="panel-dialog upscale-dialog move-menu" aria-label="Move to">
+  <div class="upscale-head"><span>Move to</span></div>
+  <div class="upscale-methods" id="moveList"></div>
+  <div class="move-new" id="moveNewRow" hidden><input id="moveNewName" maxlength="80" placeholder="New collection" aria-label="New collection's name"><button type="button" id="moveNewGo">Create</button></div>
+  <div class="err" id="moveError" hidden></div>
+</dialog>
+<dialog id="thumbGrid" class="panel-dialog thumb-grid-dialog" aria-labelledby="thumbGridTitle">
+  <div class="panel-dialog-title" id="thumbGridTitle"></div>
+  <div class="panel-dialog-body" id="thumbGridBody"></div>
+  <div class="thumb-grid-pull" id="thumbGridPull" aria-live="polite" hidden></div>
+  <div class="thumb-grid-foot">
+    <button type="button" class="panel-close" id="thumbGridClose">Close</button>
+  </div>
+</dialog>
+{# Statistics (stats.js): what was made with what, and what of it you kept; of everything or of one collection. #}
+<dialog id="statsDialog" class="panel-dialog thumb-grid-dialog stats-dialog" aria-labelledby="statsTitle">
+  <div class="panel-dialog-title" id="statsTitle">Statistics</div>
+  <div class="stats-controls">
+    <select id="statsScope" aria-label="Count"></select>
+    <div class="switch" id="statsKinds" role="tablist" aria-label="Kind"><button type="button" role="tab" data-stats-kind="image">Images</button><button type="button" role="tab" data-stats-kind="video">Videos</button></div>
+  </div>
+  <div class="panel-dialog-body" id="statsBody"></div>
+  <div class="thumb-grid-foot">
+    <button type="button" class="panel-close" id="statsClose">Close</button>
+  </div>
+</dialog>
+{# The bin (panel/trash.py, bin.js): what was deleted, for 3 days. A tap on one opens it, to put back, move or delete. #}
+<dialog id="binDialog" class="panel-dialog thumb-grid-dialog bin-dialog" aria-labelledby="binTitle">
+  <div class="panel-dialog-title" id="binTitle">Bin</div>
+  <div class="panel-dialog-body">
+    <div class="hint bin-hint" id="binHint" aria-live="polite"></div>
+    <div class="thumb-grid bin-grid" id="binGrid"></div>
+  </div>
+  <div class="thumb-grid-foot bin-foot">
+    <button type="button" class="btn danger bin-empty" id="binEmpty" hidden><span>Empty bin</span></button>
+    <button type="button" class="panel-close" id="binClose">Close</button>
+  </div>
+</dialog>
+<dialog id="binPreview" class="panel-dialog bin-preview" aria-labelledby="binPreviewTitle">
+  <div class="panel-dialog-title" id="binPreviewTitle"></div>
+  <div class="panel-dialog-body">
+    <div class="bin-media" id="binMedia"></div>
+    <div class="hint" id="binWhen"></div>
+    <div class="bin-actions">
+      <button type="button" class="btn primary" id="binRestore"><span>Put back</span></button>
+      <button type="button" class="btn" id="binToCollection" aria-expanded="false" aria-controls="binCollections"><span>Move to collection</span></button>
+      <button type="button" class="btn danger" id="binDelete"><span>Delete permanently</span></button>
+    </div>
+    <div class="upscale-methods bin-collections" id="binCollections" hidden></div>
+    <div class="move-new" id="binNewRow" hidden><input id="binNewName" maxlength="80" placeholder="New collection" aria-label="New collection's name"><button type="button" id="binNewGo">Create</button></div>
+    <div class="err" id="binError" role="alert" hidden></div>
+  </div>
+  <div class="thumb-grid-foot"><button type="button" class="panel-close" id="binPreviewClose">Close</button></div>
+</dialog>
+<dialog id="collectionEdit" class="panel-dialog collection-edit" aria-labelledby="collectionEditTitle">
+  <div class="panel-dialog-title" id="collectionEditTitle">Edit collection</div>
+  <div class="panel-dialog-body">
+    <input id="collectionEditName" maxlength="80" aria-label="Collection's name" placeholder="Name">
+    <div class="collection-edit-label">Picture</div>
+    <div class="thumb-grid" id="collectionEditPicker"></div>
+    <div class="collection-edit-stats"><button type="button" class="btn" id="collectionEditStats">Statistics</button></div>
+  </div>
+  <div class="collection-edit-foot">
+    <button type="button" class="del" id="collectionEditDelete" title="Delete it and all in it (tap twice)">Delete</button>
+    <button type="button" class="panel-close" id="collectionEditCancel">Cancel</button>
+    <button type="button" id="collectionEditSave">Save</button>
+  </div>
+</dialog>
+<dialog id="viewerUpscaleBar" class="panel-dialog upscale-dialog" aria-label="Upscale">
+  <div class="upscale-head"><span>Upscale</span><span class="upscale-note" id="upscaleNote"></span></div>
+  <div class="upscale-methods" id="upscaleMethods">
+    <button type="button" data-method="fast" data-for="image" title="Superscale-SP: seconds, and adds no new detail">Fast</button>
+    <button type="button" data-method="ultrasharp" data-for="image" title="4x-UltraSharp: seconds, the picture as it is with crisper edges">UltraSharp</button>
+    <button type="button" data-method="seedvr2" data-for="image" title="SeedVR2: minutes, and draws finer detail">SeedVR2</button>
+    <button type="button" data-method="vsr" data-for="film" title="NVIDIA RTX Video Super Resolution">RTX VSR</button>
+    <button type="button" data-method="latent" data-for="film" title="H3 latent upscaler: the film is made again on the same seeds, then upscaled and refined">Latent</button>
+  </div>
+</dialog>
+<dialog id="upscaleSettings" class="panel-dialog upscale-dialog upscale-settings" aria-label="Upscale settings">
+  <div class="upscale-head"><span id="upscaleTitle">Upscale</span><span class="upscale-note" id="upscaleSettingsNote"></span></div>
+  <div class="hint warn-note" id="upscaleProblem" role="status" hidden></div>
+  <div class="upscale-row" id="upscaleMethodRow" hidden>
+    <select id="upscaleMethodChoice" aria-label="Upscale method">
+      <option value="fast">Fast (Superscale-SP)</option><option value="ultrasharp">UltraSharp</option><option value="seedvr2">SeedVR2</option>
+    </select>
+  </div>
+  <div class="upscale-row" data-show="vsr">
+    <select id="filmUpscaleScale" aria-label="Scale" title="How many times bigger the film is made.">
+      <option value="1.5">1.5×</option><option value="2" selected>2×</option><option value="3">3×</option><option value="4">4×</option>
+    </select>
+    <select id="filmUpscaleQuality" aria-label="Quality" title="NVIDIA RTX Video Super Resolution's mode. High bitrate suits clean video; Streaming suits compressed video.">
+      <option value="HIGHBITRATE_HIGH">High bitrate · high</option><option value="HIGHBITRATE_ULTRA">High bitrate · ultra</option>
+      <option value="STREAMING_ULTRA">Streaming · ultra</option><option value="ULTRA">Ultra</option>
+    </select>
+  </div>
+  <div class="upscale-row" data-show="latent">
+    <select id="filmLatentPreset" aria-label="Preset" title="Clean keeps the film as it was; Hires fix and Heavy draw in more detail.">
+      <option>Clean</option><option selected>Hires fix</option><option>Heavy</option>
+    </select>
+    <div class="count-stepper">
+      <button type="button" id="filmLatentDown" aria-label="0.1 megapixels fewer">−</button>
+      <span class="mp-field" id="filmLatentMpValue" aria-live="polite"></span>
+      <button type="button" id="filmLatentUp" aria-label="0.1 megapixels more">+</button>
+    </div>
+  </div>
+  <div class="upscale-row hint" data-show="latent" id="filmLatentHint"></div>
+
+  <div class="upscale-row" data-show="fast ultrasharp seedvr2">
+    <select id="viewerUpscaleSize" aria-label="Size" title="Where it ends: its own size (SeedVR2 restores it there), 2, 3 or 4 times it, or an exact size.">
+      <option value="1">Same size</option><option value="2" selected>2×</option><option value="3">3×</option><option value="4">4×</option><option value="exact">Exact size</option>
+    </select>
+    <input id="upscaleEnd" placeholder="Such as 3000x2000" aria-label="Exact size it ends at" autocomplete="off" hidden>
+  </div>
+  <div class="upscale-row" data-show="fast ultrasharp">
+    <select id="viewerUpscaleStrength" aria-label="Upscaler mix" title="How much of the upscaler's result is used, the rest a plain resize. Lower tones down texture the upscaler invents.">
+      <option value="1">Upscaler 100%</option><option value="0.75">Upscaler 75%</option><option value="0.5">Upscaler 50%</option>
+    </select>
+  </div>
+  <div class="upscale-row" data-show="seedvr2">
+    <select id="viewerUpscaleDenoise" aria-label="Denoise" title="SeedVR2's latent noise: none restores it as it is; a little more draws more detail in and smooths what it would overdo.">
+      <option value="0">Denoise 0</option><option value="0.01">Denoise 0.01</option><option value="0.02">Denoise 0.02</option><option value="0.03">Denoise 0.03</option><option value="0.04">Denoise 0.04</option><option value="0.05">Denoise 0.05</option>
+    </select>
+  </div>
+  <div class="upscale-row" data-show="seedvr2">
+    <select id="upscaleModel" aria-label="SeedVR2 model" title="Sharp: the same 7B model trained for crisper detail. ComfyUI downloads it the first time (about 16 GB).">
+      <option value="standard">Standard model</option><option value="sharp">Sharp model</option>
+    </select>
+  </div>
+  <div class="upscale-row toggle-line" data-show="fast ultrasharp seedvr2">
+    <button type="button" class="btn toggle" id="upscaleSupersampleButton" aria-pressed="false" title="Made at twice the size it ends at, then halved to it: finer detail at that size">Supersample</button>
+    <input type="checkbox" id="upscaleSupersample" hidden>
+  </div>
+  <div class="upscale-row">
+    <button type="button" id="upscaleCancel">Cancel</button>
+    <button type="button" id="upscaleGo" title="Adds it to the queue">Add to queue</button>
+  </div>
+</dialog>
+
+<!-- The Visual wizard: its steps along the top as the page's sections are, a swipe going from one to the next, and a
+     grid of cards each its sample picture with its name under it. What's picked is a small bar over the foot, a tap on
+     one opening its preview; Save and Close in the middle, Clear all at the right (visual-wizard.js). -->
+<dialog id="visualWizard" class="panel-dialog visual-wizard" aria-labelledby="visualTitle">
+  <div class="settings-head visual-head"><div class="panel-dialog-title" id="visualTitle">Visual</div><button type="button" class="btn icon-btn visual-clear" id="visualClear" aria-label="Clear the whole look" title="Clear the whole look: every step's picks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 21-4.3-4.3a1 1 0 0 1 0-1.4l10-10a1 1 0 0 1 1.4 0l5.6 5.6a1 1 0 0 1 0 1.4L11 21"/><path d="M22 21H7M5 11l9 9"/></svg></button></div>
+  <nav class="jump visual-jump" id="visualSteps" role="tablist" aria-label="Steps"><span class="jump-glider" id="visualGlider" aria-hidden="true" hidden></span></nav>
+  <div class="hint visual-note" id="visualNote" hidden></div>
+  <div class="hint visual-note visual-warn" id="visualWarn" hidden></div>
+  <div class="panel-dialog-body visual-body" id="visualBody"><div class="visual-cards" id="visualGrid" role="listbox" aria-labelledby="visualTitle"></div></div>
+  <div class="visual-picks" id="visualPicks" role="list" aria-label="Picked" hidden></div>
+  <div class="visual-foot">
+    <button type="button" class="btn visual-try" id="visualTry" title="One image of your prompt with this look, ahead of the queue">Generate preview</button>
+    <div class="visual-foot-pair"><button type="button" class="btn primary" id="visualSave">Save</button><button type="button" class="panel-close" id="visualClose">Close</button></div>
+  </div>
+</dialog>
+<!-- A pick's preview, over the wizard: its sample big, what it adds to the prompt, and removing it. -->
+<dialog id="visualPreview" class="panel-dialog visual-preview" aria-labelledby="visualPreviewTitle">
+  <div class="panel-dialog-title" id="visualPreviewTitle"></div>
+  <div class="panel-dialog-body"><div class="visual-preview-picture" id="visualPreviewPicture"></div><div class="hint" id="visualPreviewWords"></div><div class="hint" id="visualPreviewSet"></div></div>
+  <div class="visual-foot">
+    <div class="visual-foot-pair"><button type="button" class="btn" id="visualPreviewPick">Remove</button><button type="button" class="panel-close" id="visualPreviewClose">Close</button></div>
+  </div>
+</dialog>
+
+{{ preset_controls('shorts') }}
+{{ preset_controls('video') }}
+{{ preset_controls('image') }}
+<div class="paint-pop prompt-writer-menu select-menu" id="selectMenu" role="menu" hidden></div>
+<script id="panelConfig" type="application/json">
+{{ {
+  'settings': settings,
+  'local_models': local_models,
+  'lora_ranges': lora_ranges,
+  'avatar_clips': defaults.avatar_clips,
+  'avatar_clips_min': defaults.avatar_clips_min,
+  'avatar_clips_max': defaults.avatar_clips_max,
+  'avatar_seconds_min': defaults.avatar_seconds_min,
+  'avatar_seconds_max': defaults.avatar_seconds_max,
+  'can_upload': can_upload,
+  'can_open_folders': can_open_folders,
+  'default_llm': default_llm,
+  'writer_tokens': writer_tokens,
+  'film_seconds': film_limits[2],
+  'clip_seconds': clip_seconds,
+  'most_images': most_images,
+  'most_media': most_media,
+  'video_roles': video_roles,
+  'audio_roles': audio_roles,
+  'image_size_step': image_size_step,
+  'image_models': image_models,
+  'trash_icon': trash_icon(),
+  'stages': stages,
+  'image_stages': image_stages,
+  'nudges': nudges,
+  'visual_steps': visual_steps,
+  'visual_sets': visual_sets,
+  'visual_realism': visual_realism,
+  'visual_loras': visual_loras,
+  'initial_pipeline': initial_pipeline
+}|tojson }}
+</script>
+<script defer src="{{ url_for('static', filename='config.js') }}"></script>
+<script defer src="{{ url_for('static', filename='status.js') }}"></script>
+<script defer src="{{ url_for('static', filename='shared.js') }}"></script>
+<script defer src="{{ url_for('static', filename='optimistic.js') }}"></script>
+<script defer src="{{ url_for('static', filename='presets.js') }}"></script>
+<script defer src="{{ url_for('static', filename='model-guide.js') }}"></script>
+<script defer src="{{ url_for('static', filename='shorts.js') }}"></script>
+<script defer src="{{ url_for('static', filename='output.js') }}"></script>
+<script defer src="{{ url_for('static', filename='video-inputs.js') }}"></script>
+<script defer src="{{ url_for('static', filename='settings.js') }}"></script>
+<script defer src="{{ url_for('static', filename='notifications.js') }}"></script>
+<script defer src="{{ url_for('static', filename='temperatures.js') }}"></script>
+<script defer src="{{ url_for('static', filename='scroll-fade.js') }}"></script>
+<script defer src="{{ url_for('static', filename='video-generation.js') }}"></script>
+<script defer src="{{ url_for('static', filename='image-inputs.js') }}"></script>
+<script defer src="{{ url_for('static', filename='image-paint.js') }}"></script>
+<script defer src="{{ url_for('static', filename='image-resolution.js') }}"></script>
+<script defer src="{{ url_for('static', filename='workflow-options.js') }}"></script>
+<script defer src="{{ url_for('static', filename='image-generation.js') }}"></script>
+<script defer src="{{ url_for('static', filename='output-cards.js') }}"></script>
+<script defer src="{{ url_for('static', filename='generation-history.js') }}"></script>
+<script defer src="{{ url_for('static', filename='gallery.js') }}"></script>
+<script defer src="{{ url_for('static', filename='stats.js') }}"></script>
+<script defer src="{{ url_for('static', filename='shots.js') }}"></script>
+<script defer src="{{ url_for('static', filename='run-status.js') }}"></script>
+<script defer src="{{ url_for('static', filename='queues.js') }}"></script>
+<script defer src="{{ url_for('static', filename='progress.js') }}"></script>
+<script defer src="{{ url_for('static', filename='polling.js') }}"></script>
+<script defer src="{{ url_for('static', filename='workflow-view.js') }}"></script>
+<script defer src="{{ url_for('static', filename='generation-actions.js') }}"></script>
+<script defer src="{{ url_for('static', filename='navigation.js') }}"></script>
+<script defer src="{{ url_for('static', filename='prompt-editor.js') }}"></script>
+<script defer src="{{ url_for('static', filename='chat.js') }}"></script>
+<script defer src="{{ url_for('static', filename='bin.js') }}"></script>
+<script defer src="{{ url_for('static', filename='accordions.js') }}"></script>
+<script defer src="{{ url_for('static', filename='app-mode.js') }}"></script>
+<script defer src="{{ url_for('static', filename='visual-wizard.js') }}"></script>
+<script defer src="{{ url_for('static', filename='startup.js') }}"></script>
+{% endblock %}

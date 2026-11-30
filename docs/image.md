@@ -1,0 +1,379 @@
+# Image
+
+The Image pipeline of [gen-center](../README.md). It has no upload: images are downloaded, or found in `output/image`.
+
+Makes a set of images, from text alone or by editing an image you give it. An LLM writes one prompt per image from a
+short brief, or your own prompt goes in word for word.
+
+```
+image of a woman + "recreate her with different outfits and hairstyles" + 15 images
+  → Gemini or a local model writes 15 prompts that differ from each other (one request for the whole set)
+  → ComfyUI makes each image
+  → output/image/<title>_<workflow>/<title>_<workflow>_001.png ...
+```
+
+## The panel
+
+Press **Image** at the top, or open `/image`.
+
+**Text or edit:** give it an image and it edits that image. Give it none and it makes images from text. Left on
+**Automatic**, the workflow follows from that: text alone goes to one that takes no image, and an image to one that
+needs one. Fibo 2.0, which does both, is Automatic's pick only when nothing else fits, such as two or more images.
+Choosing one yourself asks for what it takes.
+
+**Prompts:**
+
+Use **Write prompt** beside the prompt field to rewrite an idea locally with the model selected in Settings. On
+success the text is replaced and Exact prompt is selected when available. It needs an idle, reachable ComfyUI and
+temporarily unloads its models; queued panel generations wait. Your text is kept if it fails.
+The progress bar and remaining time are estimates, learned separately for each model and for video and image prompts.
+The writer receives only the text in the prompt box, not attached images. Its image instructions focus on a
+single composition, spatial relationships, lighting and other visible details.
+Select **LLM** under **Prompt source** and **Local model** under **Model** to write a separate prompt for each image
+with the workflow's existing planning instructions. Gemma can analyze attached images; Qwen rejects them because
+it is text-only. ComfyUI must be reachable and idle while the local model plans; it unloads before rendering.
+Large sets may exceed the local model's context or output limits.
+The panel defaults to Local model. A selected prompt model is remembered in this browser, and a default preset can
+override it. A workflow's own prompt enhancer is offered but never picked by itself. Opening a previous set brings back every setting it was made with, its prompt model included, when
+that model is available for the chosen workflow. The CLI follows `LLM_PROVIDER`, else the local model.
+Sets made with a workflow's prompt writer show **Prompt enhancer** (or **Prompt enhancer H3**) or **Image to prompt**,
+not **Exact prompt**. Reopening a whole set restores that writer; variations of one image still use its exact prompt.
+
+| Choice | What each image gets |
+|---|---|
+| **The LLM writes one per image** | Its own prompt, written from what you say. A sentence or two is enough. They're written together in one request, so they can differ from each other. |
+| **Use my prompt, word for word** | Your prompt exactly, on a new seed each time. No LLM, so no key or quota needed. |
+
+A workflow that writes its own prompts adds them to **Model**, beside Gemini and the local model:
+
+| Choice | What happens |
+|---|---|
+| **The workflow's own prompt enhancer, in ComfyUI** | Your prompt goes in, and the workflow's enhancer (Krea-2's Refine Prompt, or a Prompt enhancer group) expands it in ComfyUI. Each image's seed reaches the enhancer too, so a set's prompts differ. No LLM is asked. |
+| **The workflow, from your image (image to prompt)** | Where a workflow has an Image to prompt group, as LatentHeart's Krea2 does: it takes one image, describes it in ComfyUI and makes new images from that and your prompt. The picture goes on its own line under this choice. With image2image or Inpaint, image 1 (in Generation) is what's edited; leave the line empty and image 1 is described too. |
+
+Otherwise both stay off: the LLM or you write the prompt.
+
+With Gemini or the local model writing the prompts, **I2P** on the Prompt line
+adds a **picture for the LLM to look at** under it: it writes the prompts to make more like it, with Variety and the
+chips as usual, and the workflow never gets it, so a text-to-image workflow stays one. The prompt can stay empty: the
+picture then says what to make. With I2P off, a picture left there isn't used. It isn't edited and isn't a reference: what carries over is what the
+prompts say. The local model needs Gemma for it (Qwen is text-only). From the command line it's `--look-at FILE`.
+
+For any image input a workflow accepts, use the gallery button beside the file chooser to select an image from
+Output instead. This includes additional reference images and the image-to-prompt input.
+
+When you delete an image in the preview, it stays open on the next image in that batch, or the previous
+one if there is no next image. Deleting the only remaining image closes the preview.
+Output cards show the workflow, actual image resolution(s), combined file size and image count, plus any LoRAs.
+While a batch is generating the count includes its planned total. The preview shows its position, resolution,
+workflow and prompt model where known. Its tools use icons; Download, Close and Delete have text labels.
+Tap the workflow and prompt-model line in the preview to expand any LoRAs.
+**More like this** opens the selected image's prompt and settings in Generate, with five variations on new seeds.
+
+
+**How many images:** 1 to 50, or 30 when the LLM writes Fibo 2.0's prompts (see below). An LLM writes up to 20 in one request (fewer when they're long), and more in even rounds: each later round is told the titles of those written before it and shown one in full, so the set differs throughout and reads as one. A round is sized to its reply's estimated tokens with 25% to spare (past sets ran at most 30% over, 95% within 22%), within 8,000 tokens (and, for the local model, what its 16k context has left after the instructions). The estimate is what that LLM's replies really took: every round logs the words asked, the words written and the reply's tokens to `logs/prompt_tokens.jsonl`, and its last 30 rounds give its tokens a word and how far past the words asked it writes (each local model on its own, edits apart from new pictures). Until it has any, the guess is 1.35 tokens a word at the top of the range asked, which needs no more to spare: the LLMs write about two thirds of it. Fibo 2.0's JSON captions are measured on their own, and guessed at 4.2 tokens a word until they are. With a local model, the estimate for writing the prompts is those tokens at the speed it has written at lately, and while it writes, the rest at the speed it writes now.
+
+**Resolution:**
+
+| Setting | Choices |
+|---|---|
+| **Aspect ratio or screen** | The same as the image; 1:1, 2:3, 3:2, 3:4, 4:3, 9:16, 16:9 or 21:9; a desktop (1080p, 1440p, 1440p ultrawide, 4K); a phone (OnePlus 15 at 1272x2772, Android Full HD+ and QHD+, iPhone 16 and 16 Pro Max); or an exact size you type |
+| **Megapixels** | The same as the image, or 0.5 to 8. Not asked with a screen or an exact size, which already say. |
+
+Both on "the same as the image" gives you its own resolution, up to 20 megapixels (less, on a model with a lower limit). "Same as the image" with 1 MP keeps
+its shape at about 1024x1024's pixel count, which is the default. The hint under them says the size you'll get.
+With no image to match, "the same as the image" means square and 1 MP.
+
+The models take sizes in multiples of 16. Sizes worked out from an aspect ratio are rounded to one. A screen or an exact
+size comes out exactly that size, pixel for pixel: it renders at the next multiple up and is cropped from the middle, so
+1080p renders 1920x1088 and loses four rows off the top and bottom. Above about 4 megapixels these models are well past
+what they usually work at, and 4K is 8: expect a long render, and repeated details. The workflows have no upscaler.
+
+An edit comes out the size its source goes in, so the source is fitted to the size you chose first, cropped at its edges
+if the shape differs. The original stays whole in the run's folder.
+
+**While it runs:** each image appears in the gallery as it's finished. Generate adds more to the queue, shared with
+Shorts and Video. **Stop** and **Cancel** work as they do on Video and require two taps to confirm. One image that won't come out, after
+a second try, doesn't cost the rest of the set: the run ends as failed with the others kept, and **Continue** makes what's missing.
+
+**Generate** continues a stopped set with the same brief, images, count and workflow rather than paying for new prompts.
+
+**Let me read the prompts before rendering**, under Other, stops once they're written so you can change them. With the
+workflow's own prompt enhancer it works too: ComfyUI runs only the enhancer, one prompt per image on that image's seed,
+and the run stops there. Continue makes them as written, with the enhancer off (Kokon's "read the prompt first").
+
+**Seed**, under Generation, is empty by default: every image gets a new random seed. The shuffle button picks one to keep, and
+✕ goes back to random. With a seed, image 1 uses it and each image after it the next number, so the set can be made
+again.
+
+**Prompts** on a set shows each image with its prompt and the seed it was made with. When the workflow's enhancer wrote a
+detailed prompt, the sparkle button opens it over the image with Copy and Close at the bottom. **Make again** makes one again
+using the prompt in the box, on that seed unless you change it or press shuffle. An empty seed is new each time. **Delete** takes one image and its prompt out of the set. **Delete** on the set removes all its images and prompts.
+
+## What else it does with images
+
+These follow [Kokon](https://github.com/GabrieleLozupone/kokon), a local image editor on Qwen-Image 2.1, and work with
+the Qwen-Image 2.1 edit workflow. The form offers each only when the workflow chosen (or one Automatic can pick) can.
+
+**Edit**, in the header beside Image, opens the Image side with the Qwen-Image 2.1 edit workflow
+(`image_Qwen21_edit_turbo`) chosen; **Edit**, under an image in the viewer, does the same with that image as image 1.
+
+**Images:** one box, and **+** opens the next, up to what the workflow takes: Qwen-Image 2.1 edits image 1 and takes up
+to 3 more, called `<image2>`, `<image3>` in the prompt. Each box takes a file, or one of your own images: the grid button
+opens Output, and a tap on an image there puts it in the box. Then the seed that made it goes along, and the edit never
+uses it again (seed below).
+
+**What to do with the images**, once one is chosen:
+
+| Choice | What happens |
+|---|---|
+| Edit image 1 | As before: it comes out the size you chose, image 1 fitted to it. |
+| Make a new picture from them | The images are references (a person, a product, a place, a style) for a new picture at the size under Resolution: the template's Custom size, on. The LLM is told to borrow from them and never to keep one unchanged, which would make it an edit of image 1. Up to 2.2 MP on 12 GB. |
+| Change painted parts of image 1 | **Paint what to change** opens Inpaint, full screen, with image 1 and icons under it to paint, erase and **Select**: a click on a thing paints all of it, Shift-click takes it away (MobileSAM, on the CPU). The wheel or two fingers zoom in for fine detail, and Space or the middle button drags the picture; the brush keeps its size on screen, so zoomed in it paints finer. One colour is one change: with one, Remove (the first choice, needing no words), Change, Replace or Add; with several, say what goes in each colour, under **Colour prompts**. **Save** keeps it, and **Generate** makes it. Only what's painted changes. |
+| Expand image 1 | Left, top, right and bottom, in pixels or percent of the image. The prompt says what the new parts show, or left empty, the model continues what it sees. |
+
+How the painted parts and Expand work, as Kokon does it: the model can't be given a mask, so it's shown where to work.
+One area: it works on the part of the image around it, at about a megapixel, with what's removed or replaced blurred away
+first (so it isn't drawn back), and a second, smaller copy with the area marked in a colour the prompt names. Several:
+each painted in its colour on image 1 itself. Expand: the image on a larger canvas, the new borders its average colour.
+Whatever it makes, only the area or the new borders are kept: everything else is the original, pixel for pixel, through
+a feathered edge (`pipelines/image/regions.py`).
+
+**Transparent background**, on Qwen-Image 2.1: the prompt is wrapped as ComfyUI's template says to, and the PNG keeps
+its alpha. Otherwise Qwen-Image 2.1's alpha, which it always decodes (with faint holes, about 1% of pixels), is dropped.
+
+**How the other images are shown:** Standard shows images 2 and on at about a megapixel each, less if they'd crowd the
+card, leaving room for the result; Full shows them at their own size.
+
+**Seeds:** an edit made on the seed that made the image it starts from begins from the same noise, and comes out
+over-sharpened, ignoring the prompt (Kokon measured it on Qwen-Image 2.1). The seed is read from your image's PNG, or sent
+with one chosen from your images; one that would repeat it is swapped for another, the same each time, and the log says so.
+
+**Out of memory**, ComfyUI is told to free its memory and the image is tried again, then once more a size smaller and
+enlarged after, rather than failing.
+
+**Resolution** in Generate is one block: the resolution (an aspect ratio, a screen, or an exact size), **Upscale**, then
+the megapixel stepper. The stepper scales whatever resolution is picked, screens too. With Upscale on (**Ultimate SD**,
+**UltraSharp** or **SeedVR2**) the image is made at the resolution and the stepper sets the size it ends at; tap
+Upscale's heading for what the chosen one does. A pixel count that would very likely run out of memory on a 12 GB card
+is held to the nearest below, and for an upscale a note says so: past 2 MP to start
+from (16 MP to end at; SeedVR2 up to 4K on its shorter side). Hires fix was taken out: on these turbo models its partial
+denoise came out noisy. SeedVR2 moved here from LatentHeart's Krea 2 workflow options.
+
+**Upscale**, under an image in the viewer: **Fast** is Superscale-SP, in seconds, and adds no new detail; its strength
+mixes it with a plain resize, to tone down texture it invents. **UltraSharp** is the same with 4x-UltraSharp: the
+picture as it is, with crisper edges. **SeedVR2** takes minutes and draws finer detail. **Ultimate SD** enlarges it with
+4x-UltraSharp, then has the set's model redraw it in 768px tiles (Chess, mask blur 16, denoise 0.3), so a big image
+never has to fit on the card at once. It works on every image workflow here: KSampler, RES4LYF's ClownsharKSampler
+(LatentHeart's Krea 2, run as euler there), SamplerCustom and SamplerCustomAdvanced (through Ultimate SD's guider node). Each is
+a new image in the set. The button is only there while the image's shorter side is 1440px or less.
+
+Select runs on the CPU, so the GPU stays with ComfyUI. Its model (MobileSAM, 44 MB) is in `models/`:
+`python scripts/get_models.py` downloads it, checked against its SHA-256.
+
+**LoRAs:** a LoRA is offered only for a matching model family, whether it is a style choice, a face LoRA, or a speed
+LoRA. Family keywords in its name or folder match the diffusion model actually loaded by the workflow: Krea, MOSS, Qwen,
+MiniMax/H3, LTX or Fibo. A file tagged for more than one family can match either (for example, `krea_moss_ultra real`
+is offered on Krea or MOSS and shown as `ultra_real`). A file with no family tag is hidden unless the workflow already
+includes it. The saved filename itself is never changed. An earlier Qwen-Image (1.x, 2512 or Edit) LoRA still loads on
+2.1 without an error and does nothing; its tensor layers are checked separately (`core/lora_check.py`).
+The **About style LoRA** link explains installation, strength, trigger phrases and the limits of filename matching.
+
+## Each model's limits
+
+What each model makes well, from its makers and ComfyUI's templates. The form greys out the sizes and pixel counts past
+a model's limit, and Generate refuses them before anything is paid for. "Same as the image" stays within it. The limit is
+the size it's made at, before any upscale. A screen past it (a phone's 1272x2772 on Krea-2) can still be chosen: it's made
+at its shape within the limit, and a note says "Rescaled to x.x MP" until the stepper is touched. A preset under a model's
+least (MiniMax H3 Image's 4 MP) is raised to it the same way. On coming to a model the stepper starts at the model's own default,
+where it has one, unless a screen or an exact size is picked.
+
+| Model | Size | Prompts | Steps, as saved |
+|---|---|---|---|
+| **Fibo 2.0** (Bria), edit turbo | Up to 1.1 MP. Trained at about 1 MP, every size within 10% of it: above that the prompt leaks into the top left corner and it stops following it. No desktop or phone screen fits, so those are greyed out. | JSON captions (below). The LLM writes at most 30 a set, as each is a few hundred words. | 4, CFG 1 |
+| **Krea-2** Turbo | Up to 4.2 MP: its 1K and 2K sizes, up to 2048x2048. 1440p and the phones fit; 4K and 1440p ultrawide don't. | A descriptive paragraph | 8 |
+| **MiniMax H3 Image** (and edit) | 4 to 20 MP, starting at 16 (poor under 4). | A long caption, written by its prompt enhancer | 6, no CFG |
+| **MOSS Image** | Up to 4.2 MP, starting at 2. | A descriptive prompt | As saved in the workflow |
+| **Qwen-Image-Edit** 2511 | Up to 2560x2560 (6.25 MP), starting at 1 MP (1024x1024). | An edit instruction | 40, or 4 with turbo |
+| **Qwen-Image 2.1** Turbo, 12 GB | 3.2 MP from text; 1.6 MP for an edit, which is shown its image at the same size beside it; 2.2 MP from references. Native 2K needs 16 GB. These are Kokon's measurements of what fits on 12 GB. | An instruction or a paragraph. Images are `<image1>`, `<image2>`. | 8 (its own schedule), CFG 1 |
+
+The imported MOSS text-to-image workflow is offered once its saved diffusion model, text encoder and VAE are installed
+in ComfyUI. The panel uses its prompt, seed and requested size, with steps, CFG and negative prompt under workflow options.
+
+**Fibo 2.0's prompts.** It was trained on structured JSON captions (Bria's VGL) and reads them far better than prose: in
+Bria's tests an edit written as "keep X unchanged" redrew the whole frame and invented things, where a caption changed only
+what was asked. So the LLM writes each prompt as one JSON object describing the finished image (its objects, background,
+light, camera and medium) and, for an edit, one imperative `edit_instruction`. One that isn't valid JSON of that kind
+doesn't count, and is asked for again. **Prompts** on a set shows them, and you can change them there.
+Your own prompt, word for word, can be plain text or a caption of your own.
+
+Fibo 2.0 does both kinds in one workflow: with no image it makes one from text, and with images it edits. It takes up to
+16 images, a box at a time: **+** opens the next once the last holds an image. With several, call them `<image_1>`,
+`<image_2>` in your prompt, as in "put the jacket from `<image_2>` on the woman in `<image_1>`". One image is cropped to the
+size you chose, as the edit lines up with it pixel for pixel; several are each scaled to the size Fibo 2.0 was trained at for their shape.
+
+## Workflow options
+
+**Workflow options**, on the form, are the chosen workflow's own switches and settings, as it was saved in ComfyUI. Each
+run can change them; what you don't change stays as saved. They come from the workflow itself, so any workflow you save
+gets them, on Shorts and Video too, where a run keeps them for Continue and redoing a shot:
+
+| In the workflow | On the form |
+|---|---|
+| A group that an rgthree Fast Groups Bypasser switches, by title or colour | A tickbox: on or off. LatentHeart's Krea2 has 2nd pass, Noise (grain), Color correction, Sharpen and the SeedVR2 upscaler. |
+| A Fast Groups Muter's group | A tickbox too. Off, it's muted, as the Muter does, and a group saved muted starts off. |
+| Groups a switcher keeps one of on (rgthree's "always one") | **Mode**, at the top of Setup: FoxFurEssence's picks text2image or image2image, and image2image opens its image box. Where one of them holds the Width and Height the pipeline fills (Aspect Ratio or Custom Size), it isn't offered: that group is kept on, so the size chosen is the size made. |
+| A group with a full mask (Solid Mask) beside an image-to-image choice | A third Mode, **inpaint**: **Paint what to redraw** on image 1, and only that is redrawn from the prompt. What's painted becomes the image's transparency, which Load Image gives as its mask. Image to image's own Denoise (a slider titled Denoise) is under Mode for both. |
+| A choice on a switched group's subgraph | Beside its tickbox: the SeedVR2 upscaler's resolution, 720p to 4K. |
+| A number titled Denoise inside a switched group's subgraph | **Strength**, beside its tickbox: Krea-2's 2nd pass, 0.2 in LatentHeart's and 0.25 in FoxFurEssence's. Its steps follow it. |
+| A MiniMax H3 Image workflow, text or edit, that samples with one KSampler | **Reduce harshness** (EasyFix), off: its sampling split in two passes, the first steps with Sampler (SamplerCustomAdvanced; ticking it sets Sampler to euler_ancestral, the recipe's, and it can be changed), the rest with LCM re-noising at 0.95 (SamplerCustom, add_noise off). Steps, Scheduler and CFG still apply: at 6 simple steps the sigmas are the recipe's, otherwise the model's scheduler makes them (BasicScheduler, split after pass 1); CFG 1 guides with BasicGuider, above it with CFGGuider. **Empty image steering** (Kijai's), on: for the first step the prompt is read again beside a black picture, with no VAE, through Conditioning Set Timestep Range and Combine. An edit's copy reads the image being edited too, the black picture in the slot after it. Pass 1 steps, the re-noise and how long the steering lasts can be set. |
+| A Krea-2 workflow with no 2nd pass (ComfyUI's template) | **2nd pass**, off, with its Strength (0.2): the image refined at its size as the others do, RES4LYF's res_2s over bong_tangent. |
+| A switch on a subgraph's face, as ComfyUI's templates have | A tickbox, with what goes with it by name beside it: Krea-2's Enable LoRA with the LoRA and its strength, Qwen-Image-Edit's Enable turbo mode. |
+| A LoRA in rgthree's Power Lora Loader | A tickbox and its strength. Saved under a folder of the author's, it's found where it's installed. |
+| The Krea2T Enhancer | A tickbox and its prompt-adherence strength, 0 to 2. |
+| A sampler whose steps can be found | Steps, under Advanced. |
+| A KSampler, KSamplerSelect, BasicScheduler, CFGGuider or CFG primitive | Beside Steps, under Advanced: Sampler, Scheduler and CFG, wherever the workflow has just one of each. A distilled graph (ManualSigmas) has its own fixed steps and CFG, so they show greyed out. |
+| A switch such as turbo that changes the steps | Steps, CFG, Sampler and Scheduler follow it as it's ticked: Qwen-Image-Edit's Enable turbo mode, MiniMax's lightning LoRA. Under **Turbo LoRA**, above Style LoRA, it opens a file picker (the speed LoRAs installed, the workflow's own first) and a strength, as Use LoRA does; a file or strength the workflow sets some other way isn't offered. |
+| One text input that is the negative prompt (CLIPTextEncode into a negative, or a Fibo 2 negative_prompt) | Negative prompt, under Advanced. Not offered on a distilled graph, whose CFG of 1 never reads it, unless it has NAG (LTX). |
+| An LTX graph | Frames per second, Image strength (both passes), NAG scale, and Add a LoRA (any installed LoRA and its strength, into an empty Power Lora Loader), under Advanced. |
+
+Not offered, as the pipeline does those itself: what writes or enhances the prompt (an Image to prompt or Prompt
+enhancer group stays off, as the LLM or you write it), what sets the size, the seed, and which model files load. One that
+can't be switched on is greyed out with why, such as a LoRA or node that isn't installed: Color correction needs
+ComfyUI_LayerStyle's Brightness Contrast. A run keeps its options for Continue and Make again.
+
+LatentHeart's workflow saves through Image Saver with Civitai metadata, which writes to ComfyUI's output folder and asks
+Civitai for model hashes: it becomes Preview Image, like any other save. The SeedVR2 upscaler runs on SDPA attention, as
+the workflow's own note says to without sage attention, and its first run downloads its models, about 16 GB. The upscaler
+makes the image larger than the size chosen, which is what the model generates at. The LLM writes Krea-2's prompts for
+any of these, and may decline some briefs: your own prompt, word for word, goes in as written.
+
+## Workflows
+
+**Image model**, at the top of the form, groups the workflows you saved by the model they run: Krea-2, MiniMax H3,
+Qwen-Image 2.1 and so on (MiniMax H3's and Qwen-Image 2.1's text and edit workflows are one model). **Mode**, at the top
+of Setup, is what it does, from all of that model's workflows: T2I, I2I, Inpaint, Edit, R2I (a new picture from
+references) or Expand. Which of a model's workflows does a mode isn't a choice on the form: one per model and mode,
+the looks of others as presets (the last one used is picked again, should there be two). Runs, presets and comparisons
+still name the workflow itself.
+
+Krea-2 is one workflow, `image_Krea2`: FoxFurEssence's graph (T2I, I2I, Inpaint, its 2nd pass and the Krea2T Enhancer;
+its NegPiP and Misc Quality Functions are off and not offered) with LatentHeart's colour correction, grain and sharpen, all as settings: Model, Text (its text encoder), VAE, Enhancer
+and its Strength, Sampler, Colour correction, Noise and its str, Sharpen and its px and str, and 2nd pass and its Strength. The three it came from are
+presets on it (Krea2 - LatentHeart look, Template look, FoxFurEssence look), and those workflows are **retired**
+(Settings' `retired_workflows` in `logs/settings.json`): left out of the picker and Automatic, but still there for
+the presets that name them and for opening or continuing what they made. A form that remembered one switches to
+`image_Krea2` as it loads. They differ from their looks a little: LatentHeart's first pass runs in RES4LYF's sampler, which starts
+from other noise for the same seed.
+
+LatentHeart's **Prompt enhancer** and **Image to prompt** are in it too, picked under Prompt as the others' are: Qwen3-VL 4B
+(its text encoder) writes the prompt in ComfyUI from yours, and for Image to prompt from a picture you give it, at
+about 2 MP. Each is a group of its own, off unless chosen; an Any Switch takes the one that's on, else your prompt as
+it is. One that's off isn't sent to ComfyUI at all, so a run without them never loads the model to write.
+
+A run keeps every workflow setting it was made with, those left as the workflow had them too, so its sliders open it
+again as it was made after the workflow's defaults change. The ETA still tells runs apart by what differs.
+
+On a phone, the generation sections are tabs in a bar over Generate: one shown at a time, sliding in from the side of
+its button, with the model and preset part always on top. A wide screen keeps them as headers that fold.
+
+The workflows are what you saved in ComfyUI for images: a name starting `image_`, or any other that saves or previews images
+and no video, such as `Fibo2_turbo_edit_test`. Renamed in ComfyUI, a workflow shows under its new name within half a
+minute, still on the Image side; runs made under its old name can't be continued, as its converted copy goes with it. One that can't run is greyed out, and the hint under the list says why, such as a
+model that isn't installed. Automatic tries them in name order, those made for what you gave it first.
+The panel hides the `image_`, `video_` and `shorts_` categorization prefixes in displayed workflow names;
+the original names remain unchanged in ComfyUI.
+
+A model file the workflow names that isn't installed, but is in another folder or another precision, is used as installed:
+`krea2_turbo_fp8` runs on `krea2_turbo_fp8_scaled`. Only when just one fits: two candidates, or another model, still say
+it isn't installed.
+
+What the pipeline does to a saved workflow, in the copy it runs. Your saved one in ComfyUI is left as it is.
+
+| In the workflow | What happens |
+|---|---|
+| A subgraph | Opened up, as if you had unpacked it. |
+| Save Image, Save Image (Advanced), Image Saver | Becomes Preview Image, so nothing lands in ComfyUI's output folder. Images are downloaded from its temp folder. One that only previews is taken as it is. |
+| rgthree's labels, bookmarks and group switches | Left out: they're the editor's alone. What the switches do is in Workflow options. |
+| Anything Everywhere | Its links, which the editor saves with the workflow, are made. |
+| A switch set on its face, such as Enable LoRA | Goes the way it's set, for good. A style LoRA that's off needs no file. |
+| A growing list of image inputs, such as Fibo 2.0's | Gets a Load Image for each, up to the node's own limit. Those left empty come out again. |
+| A refine or enhance prompt switch, such as Krea-2's | Turned off. The LLM has already written the prompt, or you have, so it should reach the model as it is. |
+| FluxKontext Image Scale, in Qwen-Image-Edit | Skipped, or it would snap the size you chose to one of its own. Its encoder wraps the image around if it comes out an odd number of latent pixels across, which leaves a band of the far side along one edge, so these render at the nearest size where it doesn't and are cropped to yours. |
+
+Other settings stay as saved. So Qwen-Image-Edit's `enable_turbo_mode` decides between its 40-step and 4-step LoRA
+routes: change it in ComfyUI, and the next list picks that up. The ETA learns each model, workflow, set of options and size separately (`core/eta_keys.py`).
+
+A workflow's Load Image nodes are its image boxes. Qwen-Image-Edit as saved has one, so it takes one image. Wire more
+Load Image nodes to its `image2` and `image3` in ComfyUI and each becomes a required box.
+
+## The command line
+
+```
+python -m pipelines.image.main "recreate her with different outfits and hairstyles" --image woman.png --count 15 --llm gemini
+```
+
+Set `COMFYUI_WORKFLOW` to the workflow it runs: the panel keeps its conversions in `logs/workflows/`.
+
+| Option | What it does |
+|---|---|
+| `--image FILE` | The image to edit, repeatable if the workflow takes several. |
+| `--count` | How many images, 1 to 100. Default 1. |
+| `--direct` | Uses the prompt word for word, with no LLM. |
+| `--llm` | `local` or `gemini`. Default: `LLM_PROVIDER`, else `local`. |
+| `--aspect` | Such as `16:9`, or `image` for the source's (the default, square without one). |
+| `--megapixels` | Such as `1.5` (default 1), or `image` for the source's. |
+| `--size 1920x1080` | An exact size, in place of those two. |
+| `--seed N` | Image 1's seed, and the next number for each image after it. Default: a random seed for every image. |
+| `--plan-only` | Writes the prompts and stops. |
+| `--enhance-only` | With the workflow's prompt enhancer on (`--option prompt_enhancer=1`): it writes each prompt in ComfyUI, and the run stops there. |
+| `--compose` | The images are references for a new picture at the size asked for. |
+| `--areas FILE` | Changes painted parts of image 1: JSON with `mask` (a PNG painted a colour per area) and `areas` (`colour`, `action`, `text`). |
+| `--expand L,T,R,B` | Expands image 1 by these many pixels; the prompt says what the new parts show. |
+| `--transparent` | A transparent background, on Qwen-Image 2.1. |
+| `--reference-detail full` | Shows images 2 and on at their own size. Default `standard`, about 1 MP. |
+| `--source-seed N` | A seed that made one of the images, repeatable: an edit never uses it. |
+| `--resume RUN` | Continues a saved run. |
+| `--redo IMAGE` | With `--resume`: makes that image again. |
+| `--list` | Lists saved runs. |
+| `--check` | Checks the LLM key, the workflow and ComfyUI, and makes nothing. |
+
+The prompts are in `runs/image/<run>/state.json`: edit any there and `--resume` uses it.
+
+## Comparisons (Tests & misc)
+
+Each makes one set on one seed, with your prompt as written, so only what's compared differs: Amount shows how many.
+
+| Comparison | What changes from image to image |
+|---|---|
+| LoRA Strength / Style test | The style LoRA's strength in steps, or each style LoRA installed. A strength test starts with a base image with no LoRA, to compare against. |
+| **Model files**: Model, Text encoder, VAE test | Each installed one of that file the workflow can switch (its Model, Text encoder and VAE settings), everything else as set. Several ticked make every combination, up to 50 images, as many as a set of your own prompt; a LoRA test with it runs in each. Each image's pill says the files it ran. |
+| All text-to-image / All edit workflows | Each model of that kind, at its own defaults: one workflow per model family, as the Model picker has them (a family's other workflows are presets of it), the form's own where it's of that family, else the family's first. Retired workflows are left out. A LoRA test with it runs on each, with that family's LoRAs. |
+| LLM comparison | Who writes the prompt: Gemini and each local model |
+
+A workflow comparison goes with neither an LLM nor a model files comparison, as each compared workflow runs its own files.
+
+## Pills: the files a set ran
+
+Each set's pills say the files it ran, in short (core/model_files.py): **Model** (Krea-2 Turbo int8 mixed), **Encoder**
+(Qwen3-VL 4B abliterated) and **VAE** (Krea2Real), right after its workflow. They come from the set's settings, which
+keep them all since Nov 2026, or for an older set from what ComfyUI wrote into its first image (the workflow it ran),
+never from the workflow as it is now. A comparison is named, not listed: its second pill, in the theme's colour, and
+its line in the queue say what kind it is (Model test, VAE test, Model + VAE test, Text encoder test, LoRA strength
+test, LoRA style test, Workflow test, LLM test), and each of its images says its own ("Model int8 mixed · Encoder
+abliterated · VAE Krea2Real"), titles of those made before the names were short included. An image cropped to the
+size asked for keeps what ComfyUI wrote into it.
+
+## Model, Text and VAE (every workflow)
+
+Last in each workflow's settings, the files it runs, to pick from what's installed, found afresh as files are put in
+ComfyUI's folders (drop one in, and it's offered once the workflow list refreshes):
+
+| Picker | What it offers |
+|---|---|
+| **Model** | The model files of its kind by name: Krea2, Qwen-Image 2.1, Qwen-Image-Edit, MiniMax H3 (image, or its video kind), MOSS, Fibo, LTX. |
+| **Text** | The copies of its text encoder: the same model and size by name, any precision or tune (Qwen3-VL 4B as bf16, fp8, int8 or abliterated). Another size, or a prompt enhancer tuned from one, isn't offered. |
+| **VAE** | VAEs of the same layers at the same sizes, read from each file's header, whatever they're called: Krea2Real, Qwen-Image's and WAN 2.1's are one kind; Qwen-Image 2.1's texture fix another. |
+
+A workflow that loads two of a kind has a picker for each: a film's **VAE** and **Audio VAE**, LTX's **Text** and
+**Text 2**. With only one that fits installed, the picker is still shown, greyed out in its place, saying so.

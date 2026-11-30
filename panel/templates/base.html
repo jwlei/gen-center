@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" data-theme="{{ settings.theme if settings is defined else 'standard' }}"{% if settings is defined and settings.theme_boxes == false %} data-boxes="off"{% endif %}>
+<head>
+<meta charset="utf-8">
+<!-- No zooming: zoomed in, the page slides under the fixed footer and the footer under the browser's own bar. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+{# The theme's background for the phone's own bars (and the app's, installed): settings.js keeps it with the theme. #}
+{% set theme_bg = themes[settings.theme][1] if themes is defined and settings is defined and settings.theme in themes else '#0e0f13' %}
+<meta name="theme-color" content="{{ theme_bg }}">
+<title>{% block title %}gen-center{% endblock %}</title>
+{# Installable as an app on a phone, from the HTTPS address (panel/routes/install.py, app_link.py). #}
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='icons/favicon-32.png', v='twin-spark') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png', v='twin-spark') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+{# The other themes' colours, from settings.THEMES: here, as base.css is a static file. #}
+{% if themes is defined %}<style>
+{% for id, theme in themes.items() if id != 'standard' %}:root[data-theme="{{ id }}"] {
+  --bg: {{ theme[1] }}; --panel: {{ theme[2] }}; --panel-2: {{ theme[3] }};
+  --line: {{ theme[4] }}; --text: {{ theme[5] }}; --muted: {{ theme[6] }}; --accent: {{ theme[7] }};
+}
+{% endfor %}</style>{% endif %}
+<script defer src="{{ url_for('static', filename='install.js') }}"></script>
+{% block head %}{% endblock %}
+</head>
+<body>
+<div class="wrap">
+{% block body %}{% endblock %}
+</div>
+</body>
+</html>
