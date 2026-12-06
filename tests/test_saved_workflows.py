@@ -104,7 +104,7 @@ class ConvertTest(unittest.TestCase):
 
 class SubgraphTest(unittest.TestCase):
     def test_a_subgraph_opens_as_if_unpacked(self):
-        api = to_api(text_to_image_workflow(), OBJECT_INFO, images=True)
+        api = to_api(text_to_image_workflow(), OBJECT_INFO, makes="image")
         by_class = {node["class_type"]: node for node in api.values()}
         self.assertEqual(by_class["KSampler"]["inputs"]["seed"], 99, "what's set on its face wins over what's inside")
         self.assertEqual(by_class["KSampler"]["inputs"]["steps"], 8, "what isn't on its face stays as saved inside")
@@ -135,7 +135,7 @@ class SubgraphTest(unittest.TestCase):
 
 class ImageWorkflowTest(unittest.TestCase):
     def test_text_to_image(self):
-        api = to_api(text_to_image_workflow(), OBJECT_INFO, images=True)
+        api = to_api(text_to_image_workflow(), OBJECT_INFO, makes="image")
         kinds = [node["class_type"] for node in api.values()]
         fields = find_image_fields(api, OBJECT_INFO)
         self.assertEqual(api[fields["prompt"][0]]["inputs"][fields["prompt"][1]], "saved prompt")
@@ -145,13 +145,13 @@ class ImageWorkflowTest(unittest.TestCase):
         self.assertIn("PreviewImage", kinds)
 
     def test_a_switch_goes_the_way_its_set(self):
-        kinds = [node["class_type"] for node in to_api(text_to_image_workflow(), OBJECT_INFO, images=True).values()]
+        kinds = [node["class_type"] for node in to_api(text_to_image_workflow(), OBJECT_INFO, makes="image").values()]
         self.assertNotIn("ComfySwitchNode", kinds)
         self.assertNotIn("LoraLoaderModelOnly", kinds, "a style LoRA that's off needs no file")
         self.assertNotIn("TextGenerate", kinds, "and nothing rewrites the prompt, though refining was on")
 
     def test_image_edit(self):
-        api = to_api(edit_image_workflow(), OBJECT_INFO, images=True)
+        api = to_api(edit_image_workflow(), OBJECT_INFO, makes="image")
         fields = find_image_fields(api, OBJECT_INFO)
         self.assertEqual(api[fields["prompt"][0]]["inputs"]["prompt"], "saved instruction", "the positive one, not the negative")
         self.assertEqual(image_takes(fields, image_model(api)), {"min_images": 1, "max_images": 1, "size": True, "model": "qwen_image_edit"},
@@ -163,7 +163,7 @@ class ImageWorkflowTest(unittest.TestCase):
         self.assertIsInstance(next(node for node in api.values() if node["class_type"] == "KSampler")["inputs"]["seed"], int)
 
     def test_fibo2_edits_up_to_sixteen_or_none(self):
-        api = to_api(fibo2_workflow(), OBJECT_INFO, images=True)
+        api = to_api(fibo2_workflow(), OBJECT_INFO, makes="image")
         _grow_references(api, OBJECT_INFO)
         fields = find_image_fields(api, OBJECT_INFO)
         self.assertEqual(image_takes(fields, image_model(api)), {"min_images": 0, "max_images": 16, "size": True, "model": "fibo2"},
@@ -180,11 +180,11 @@ class ImageWorkflowTest(unittest.TestCase):
 
     def test_what_wont_run_says_why(self):
         with self.assertRaisesRegex(Unusable, "Save Image"):
-            to_api(reference_workflow(), OBJECT_INFO, images=True)
+            to_api(reference_workflow(), OBJECT_INFO, makes="image")
         missing = edit_image_workflow()
         missing["definitions"]["subgraphs"][0]["nodes"][0]["widgets_values"] = ["gone.safetensors"]
         with self.assertRaisesRegex(Unusable, "gone.safetensors"):
-            to_api(missing, OBJECT_INFO, images=True)
+            to_api(missing, OBJECT_INFO, makes="image")
 
 
 class MossImageWorkflowTest(unittest.TestCase):
@@ -280,7 +280,7 @@ class EditorOnlyTest(unittest.TestCase):
         ui = text_to_image_workflow()
         ui["nodes"][0] = _ui_node(29, "PreviewImage", links={"images": 44})
         self.assertEqual(pipeline_of("simple.json", ui), "image")
-        self.assertIn("PreviewImage", [node["class_type"] for node in to_api(ui, OBJECT_INFO, images=True).values()])
+        self.assertIn("PreviewImage", [node["class_type"] for node in to_api(ui, OBJECT_INFO, makes="image").values()])
 
 
 class OptionsTest(unittest.TestCase):
@@ -1556,7 +1556,7 @@ class TagsTest(unittest.TestCase):
         self.assertEqual(find_fields(api, OBJECT_INFO)["frames"], ["40", "value"], "the frame rate found as before goes with it")
 
     def test_the_image_side_reads_tags_too(self):
-        api = to_api(text_to_image_workflow(), OBJECT_INFO, images=True)
+        api = to_api(text_to_image_workflow(), OBJECT_INFO, makes="image")
         size = next(node_id for node_id, node in api.items() if "width" in node["inputs"])
         api["60"] = {"class_type": "PrimitiveInt", "inputs": {"value": 640}, "_meta": {"title": "gc:width"}}
         fields = find_image_fields(api, OBJECT_INFO)

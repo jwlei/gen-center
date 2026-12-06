@@ -138,11 +138,11 @@ async function fillSettings() {
     + (presets.video || []).map(p => `<option value="${esc(p.name)}">Preset: ${esc(p.name)}</option>`).join('');
   $('editVideoPreset').value = toVideo;
   if ($('editVideoPreset').value !== toVideo) $('editVideoPreset').add(new Option(`Preset: ${toVideo} (gone)`, toVideo, false, true));
-  for (const side of ['shorts', 'video', 'image']) {
+  for (const side of ['shorts', 'video', 'image', 'music']) {
     const select = document.getElementById('default' + side[0].toUpperCase() + side.slice(1));
     const chosen = (SETTINGS.default_workflow || {})[side] || '';
-    // The image side has no built-in one any more (Automatic is gone): the model used last, or a workflow named here.
-    select.innerHTML = `<option value="">Last one used</option>${side === 'image' ? '' : `<option value="@builtin">${SETTINGS_BUILTIN[side]}</option>`}`;
+    // Image has no built-in one any more (Automatic is gone), nor Music: the one used last, or a workflow named here.
+    select.innerHTML = `<option value="">Last one used</option>${side === 'image' || side === 'music' ? '' : `<option value="@builtin">${SETTINGS_BUILTIN[side]}</option>`}`;
     select.value = chosen;
     workflowList(side).then(data => {
       const usable = data.workflows.filter(w => !w.problem);

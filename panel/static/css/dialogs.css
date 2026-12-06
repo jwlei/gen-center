@@ -243,6 +243,11 @@ dialog.panel-dialog.visual-wizard { width: 100vw; max-width: none; height: 100dv
 .visual-zoom { position: absolute; right: 6px; bottom: 6px; margin: 0; pointer-events: auto; color: var(--text);
   background: color-mix(in srgb, var(--panel) 70%, transparent); }
 .visual-zoom svg { display: block; }
+/* A song card's sample (Music): played from the bottom left, as the magnifier looks closer from the right. */
+.visual-listen { position: absolute; left: 6px; bottom: 6px; margin: 0; pointer-events: auto; color: var(--text);
+  background: color-mix(in srgb, var(--panel) 70%, transparent); }
+.visual-listen svg { display: block; }
+.visual-listen.on { color: var(--accent); }
 .visual-name { font-size: .78rem; font-weight: 600; line-height: 1.25; }
 .visual-card:hover .visual-thumb { border-color: var(--muted); }
 .visual-card.on .visual-thumb { border-color: var(--accent); }

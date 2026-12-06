@@ -11,7 +11,7 @@ from core import disk
 from core.paths import LOGS_DIR, PROJECT_ROOT
 
 PATH = os.path.join(LOGS_DIR, "settings.json")
-SIDES = ("shorts", "video", "image")
+SIDES = ("shorts", "video", "image", "music")
 MAX_RESERVE_GB = 64
 H3_MODELS = ("gemma-4-12b", "qwen3-14b")
 MODEL_FOLDERS = {"gemma-4-12b": "gemma-4-12b-heretic", "qwen3-14b": "qwen3-14b-abliterated"}

@@ -362,6 +362,7 @@ details.why summary { cursor: pointer; width: max-content; }
 .pills:not(.open) .pill.spill { display: none; }
 .pills.video { --pill: var(--c-video); }
 .pills.image { --pill: var(--c-image); }
+.pills.music { --pill: var(--c-music); }
 .pill { flex: none; max-width: 100%; box-sizing: border-box; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2);
   color: var(--muted); font-size: .66rem; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pill.diff { border-color: color-mix(in srgb, var(--pill) 60%, var(--panel)); background: color-mix(in srgb, var(--pill) 20%, var(--panel));
@@ -408,7 +409,7 @@ details.why summary { cursor: pointer; width: max-content; }
 /* Icons, one size: they always fit, and line up from one set to the next. The words are in their labels. */
 .image-set-actions .icon-btn.working { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
-.image-set-actions .icon-btn { flex: none; width: 40px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.image-set-actions .icon-btn, .song-player .icon-btn { flex: none; width: 40px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 .icon-btn svg { width: 17px; height: 17px; pointer-events: none; }
 .pipeline-form .option-choice { display: inline-block; width: auto; max-width: 100%; margin: 4px 0 0 8px; padding: 3px 6px; font-size: .85rem; text-overflow: ellipsis; }
 .pipeline-form .option-strength { display: inline-block; width: 5.5em; margin-left: 8px; padding: 3px 6px; font-size: .85rem; }
@@ -485,3 +486,30 @@ details.why summary { cursor: pointer; width: max-content; }
 .stats-row.few { opacity: .55; }
 .stats-note { margin-top: 4px; }
 .collection-edit-stats { display: flex; justify-content: center; margin-top: 10px; }
+/* Music's songs (music.js): each run with what it was made from, and a player a song. */
+.music-list { display: flex; flex-direction: column; gap: 10px; }
+.music-run { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.music-run header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.music-run header b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.music-when, .song-facts { color: var(--muted); font-size: .75rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.music-run .pills { margin-top: 6px; }
+.music-style { color: var(--muted); font-size: .82rem; margin: 4px 0 6px; }
+.music-tools { display: flex; gap: 6px; margin-bottom: 6px; }
+.music-words summary { cursor: pointer; color: var(--muted); font-size: .78rem; }
+.music-words pre { margin: 6px 0; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); white-space: pre-wrap; font: inherit; font-size: .82rem; }
+.song { margin-top: 8px; }
+.song-title { margin: 12px 0 4px; font-size: .9rem; }
+.song-title .music-style { margin: 2px 0 0; }
+/* A song's player (music.js songPlayerHtml): the panel's colours, Music's own for what has played; full width at once. */
+.song-player { display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); }
+.song-player audio { display: none; }
+.song-player .icon-btn { color: var(--side); }
+.song-time { flex: none; color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.song-seek { flex: 1; min-width: 0; height: 18px; margin: 0; padding: 0; border: 0; background: none; -webkit-appearance: none; appearance: none; }
+.song-seek::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--side) var(--played, 0%), var(--line) 0); }
+.song-seek::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line); }
+.song-seek::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--side); }
+.song-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--side); border: 2px solid var(--panel); cursor: pointer; }
+.song-seek::-moz-range-thumb { box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; background: var(--side); border: 2px solid var(--panel); cursor: pointer; }
+.song-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.song-acts { display: flex; gap: 6px; }

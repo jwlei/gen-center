@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -88,6 +89,9 @@ class _ComfyHandler(_Handler):
                 message = "out of memory" if state.errors[prompt_id] == "error" else "the node failed"
                 self._send({prompt_id: {"status": {"status_str": "error", "messages": [
                     ["execution_error", {"node_type": "FakeNode", "exception_message": message}]]}}})
+            elif prompt_id in state.songs:
+                self._send({prompt_id: {"status": {"completed": True}, "outputs": {"10": {"audio": [
+                    {"filename": f"{prompt_id}.wav", "subfolder": "audio", "type": "output"}]}}}})
             elif prompt_id in state.texts:
                 # Only the enhancer was run: what it wrote, on the Preview Any watching it.
                 self._send({prompt_id: {"status": {"completed": True}, "outputs": state.texts[prompt_id]}})
@@ -136,6 +140,14 @@ class _ComfyHandler(_Handler):
             if step in ("error", "fail"):
                 # "error" runs out of memory, as most real failures do; "fail" is any other failure.
                 state.errors[prompt_id] = step
+            elif any(node["class_type"].startswith("SaveAudio") for node in data["prompt"].values()):
+                # A song: a second of silence, as a WAV.
+                with wave.open(os.path.join(state.folder, f"{prompt_id}.wav"), "wb") as song:
+                    song.setnchannels(1)
+                    song.setsampwidth(2)
+                    song.setframerate(8000)
+                    song.writeframes(bytes(2) * 8000)
+                state.songs.add(prompt_id)
             elif step == "hang":
                 state.hanging.add(prompt_id)
                 state.queue = {"queue_running": [[0, prompt_id, {}, {"client_id": data["client_id"]}]], "queue_pending": []}
@@ -205,7 +217,7 @@ def fake_comfy(folder):
     server = _serve(_ComfyHandler)
     server.folder, server.lock = folder, threading.Lock()
     server.prompts, server.uploads, server.script, server.cancels = [], [], [], []
-    server.errors, server.hanging, server.frees, server.texts = {}, set(), 0, {}
+    server.errors, server.hanging, server.frees, server.texts, server.songs = {}, set(), 0, {}, set()
     server.queue = {"queue_pending": [], "queue_running": []}
     server.saved, server.object_info = {}, {}
     server.url = f"http://127.0.0.1:{server.server_port}"

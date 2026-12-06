@@ -1,7 +1,7 @@
 // --- What is happening right now ---
-const STAGES = { shorts: ['Topic & script', 'Voice', 'Stock footage', 'Avatar clips', 'Rendering scenes', 'Stitching', 'Upload'], video: PANEL_CONFIG.stages, image: PANEL_CONFIG.image_stages };
-const SIDE_NAMES = { shorts: 'Shorts', video: 'Video', image: 'Image' };
-const SIDE_FORMS = { shorts: 'formShorts', video: 'formVideo', image: 'formImage' };
+const STAGES = { shorts: ['Topic & script', 'Voice', 'Stock footage', 'Avatar clips', 'Rendering scenes', 'Stitching', 'Upload'], video: PANEL_CONFIG.stages, image: PANEL_CONFIG.image_stages, music: ['Lyrics', 'Songs'] };
+const SIDE_NAMES = { shorts: 'Shorts', video: 'Video', image: 'Image', music: 'Music' };
+const SIDE_FORMS = { shorts: 'formShorts', video: 'formVideo', image: 'formImage', music: 'formMusic' };
 const STAGE_HINTS = {
   'Plan': 'The LLM is writing each shot.',
   'Clips': 'ComfyUI is rendering each clip.',
@@ -13,6 +13,8 @@ const STAGE_HINTS = {
   'Rendering scenes': 'Combining footage and voice.',
   'Stitching': 'Joining the scenes.',
   'Upload': 'Uploading to YouTube.',
+  'Lyrics': 'The LLM is writing the style and lyrics.',
+  'Songs': 'ComfyUI is making each song.',
 };
 function fmt(sec) {
   sec = Math.max(0, sec | 0);
@@ -114,6 +116,12 @@ function showPlan() {
       ...(plan.tokens ? [tokensDetail(plan.tokens)] : [])].join('\n');
     return;
   }
+  if (pipeline === 'music') {
+    $('estimateDetail').textContent = `${plan.songs} ${plan.songs === 1 ? 'song' : 'songs'}, ${fmtEta(plan.song_render)} each${plan.timed ? '' : ' (not timed yet)'}`;
+    // The LLM writing the song first, when one does: on hover, as the other sides' steps.
+    $('estimateDetail').title = plan.llm ? plan.steps.map(s => `${s.name}: ${fmtEta(s.seconds)}`).join('\n') : '';
+    return;
+  }
   if (pipeline === 'video') {
     const clips = `${clipCount(plan.clips)}, ${fmtEta(plan.clip_render)} each`;
     $('estimateDetail').textContent = review ? 'only the prompts now' : clips;
@@ -144,7 +152,7 @@ async function refreshPlan() {
   const request = ++planRequest;
   let data;
   try {
-    data = await (await fetch(`/api/estimate/${pipeline}`, { method: 'POST', body: pipeline === 'video' ? optionsOnly() : pipeline === 'image' ? imageOptionsOnly() : new FormData($('formShorts')) })).json();
+    data = await (await fetch(`/api/estimate/${pipeline}`, { method: 'POST', body: pipeline === 'video' ? optionsOnly() : pipeline === 'image' ? imageOptionsOnly() : new FormData($(SIDE_FORMS[pipeline])) })).json();
   } catch (e) {
     return; // transient; the next change retries
   }

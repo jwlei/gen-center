@@ -1,10 +1,10 @@
 """
-The web panel: one server, one GPU queue, and three pipelines: Shorts, Video and Image.
+The web panel: one server, one GPU queue, and four pipelines: Shorts, Video, Image and Music.
 
 Starts their jobs, queues more while one is going, streams the log, shows whether
 ComfyUI is up, and lists the finished videos for playback and download, from the
 desktop or a phone, at home or anywhere over Tailscale. panel/shorts.py,
-panel/video.py and panel/image.py hold what is particular to each; panel/jobs.py the
+panel/video.py, panel/image.py and panel/music.py hold what is particular to each; panel/jobs.py the
 jobs and queues built here, panel/comfyui.py ComfyUI's lifecycle, panel/page_status.py
 the status, and panel/routes/ the rest of the requests.
 
@@ -36,7 +36,7 @@ import requests
 from dotenv import load_dotenv
 from flask import Flask, abort, redirect, render_template, request, session, url_for
 
-from core import lora_hints, pills, variety, visuals, workflow_options, writer_tokens
+from core import lora_hints, pills, sounds, variety, visuals, workflow_options, writer_tokens
 from core.upscale_eta import UpscaleEta, is_upscale
 from core.paths import LOGS_DIR, PROJECT_ROOT, SAVED_WORKFLOWS_DIR, comfyui_url
 from core.quota import quota_summary
@@ -44,6 +44,7 @@ from core.saved_workflows import list_saved
 from panel import app_link, dev_session, freeze_watch, settings, tailscale
 from pipelines.image.paths import OUTPUT_DIR as IMAGE_OUTPUT
 from pipelines.image.run_eta import RunEta as ImageEta
+from pipelines.music.run_eta import RunEta as MusicEta
 from pipelines.shorts.paths import OUTPUT_DIR as SHORTS_READY, UPLOADED_DIR as SHORTS_UPLOADED
 from pipelines.shorts.run_eta import RunEta as ShortsEta
 from pipelines.video.paths import OUTPUT_DIR as VIDEO_OUTPUT
@@ -70,11 +71,15 @@ FOLDER_PIPELINES = {"output": "shorts", "uploaded": "shorts", "video": "video", 
 SHORTS_TIMINGS = os.path.join(LOGS_DIR, "stage_timings_shorts.json")
 VIDEO_TIMINGS = os.path.join(LOGS_DIR, "stage_timings_video.json")
 IMAGE_TIMINGS = os.path.join(LOGS_DIR, "stage_timings_image.json")
+MUSIC_TIMINGS = os.path.join(LOGS_DIR, "stage_timings_music.json")
 PROMPT_WRITER_TIMINGS = os.path.join(LOGS_DIR, "prompt_writer_timings.json")
 ETAS = {"shorts": lambda argv, env: ShortsEta(argv, env, SHORTS_TIMINGS),
         "video": lambda argv, env: UpscaleEta(argv, VIDEO_TIMINGS) if is_upscale(argv) else VideoEta(argv, VIDEO_TIMINGS, env),
-        "image": lambda argv, env: UpscaleEta(argv, IMAGE_TIMINGS) if is_upscale(argv) else ImageEta(argv, env, IMAGE_TIMINGS)}
-# What panel/shorts.py, panel/video.py and panel/image.py each add: load_run, describe_runs, continue_run,
+        "image": lambda argv, env: UpscaleEta(argv, IMAGE_TIMINGS) if is_upscale(argv) else ImageEta(argv, env, IMAGE_TIMINGS),
+        "music": lambda argv, env: MusicEta(argv, MUSIC_TIMINGS, env)}
+# The sides by the names the panel shows them under.
+SIDE_NAMES = {"shorts": "Shorts", "video": "Video", "image": "Image", "music": "Music"}
+# What panel/shorts.py, panel/video.py, panel/image.py and panel/music.py each add: load_run, describe_runs, continue_run,
 # discard_run, delete_video, captions and context.
 PIPELINES = {}
 # A phone photo or a song is well under this; the limit only stops a mistake filling the disk.
@@ -237,7 +242,7 @@ def notify_ended(item, outcome, note=None, ran_on=None):
         return
     label = item.get("label") or "a job"
     title = f"{'Finished' if outcome == 'done' else 'Failed'}: {label}"
-    side = {"shorts": "Shorts", "video": "Video", "image": "Image"}.get(item.get("pipeline"), "Upload")
+    side = SIDE_NAMES.get(item.get("pipeline"), "Upload")
     message = f"{side}{f' · {note}' if note else ''}"
     url = f"{(os.getenv('NTFY_SERVER') or 'https://ntfy.sh').rstrip('/')}/{topic}"
 
@@ -445,7 +450,7 @@ def prepare_run(item):
     if item.get("plan_only"):
         return None  # Writing the prompts needs no GPU
     try:
-        always = pipeline in ("video", "image")
+        always = pipeline in ("video", "image", "music")
         needs_comfyui = always or (item["form"].get("avatar_source") or "comfyui") == "comfyui"
         if needs_comfyui and (always or (item["form"].get("avatar_clips") or "auto") != "0") and comfyui.start_comfyui():
             item["env"] = {**(item.get("env") or {}), "COMFYUI_STARTUP_WAIT": str(comfyui.COMFYUI_STARTUP_WAIT)}
@@ -730,6 +735,8 @@ def run_pipeline(run_id):
     """Shorts' runs are numbered within their batch: run_20261101_120000_1. Image's start image_."""
     if run_id.startswith("image_"):
         return PIPELINES["image"]
+    if run_id.startswith("music_"):
+        return PIPELINES["music"]
     return PIPELINES["shorts" if re.fullmatch(r"run_\d{8}_\d{6}_\d+", run_id) else "video"]
 
 
@@ -896,6 +903,23 @@ def visual_pictures():
     return sets
 
 
+# The song wizard's samples, one a card (scripts/make_music_samples.py), a folder each model family.
+SOUNDS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "sounds")
+
+
+def sound_samples():
+    """{model family: the names of its song samples made so far}: a card without any shows its words alone."""
+    sets = {}
+    try:
+        for family in os.listdir(SOUNDS_DIR):
+            folder = os.path.join(SOUNDS_DIR, family)
+            if os.path.isdir(folder):
+                sets[family] = {name for name in os.listdir(folder) if name.endswith(sounds.SAMPLE_EXTENSION)}
+    except OSError:
+        pass
+    return sets
+
+
 @app.route("/visual-samples")
 @password_required
 def visual_samples():
@@ -914,6 +938,7 @@ def visual_samples():
 @app.route("/shorts", endpoint="shorts_page")
 @app.route("/video", endpoint="video_page")
 @app.route("/image", endpoint="image_page")
+@app.route("/music", endpoint="music_page")
 @password_required
 def index():
     port = request.host.rsplit(":", 1)[-1] if ":" in request.host else "80"
@@ -941,7 +966,8 @@ def index():
         # What a set's images or a film's clips may vary or keep: the chips under Variety.
         variety_chips=variety.chip_labels(), variety_chip_groups=variety.chip_groups(), variety_hints=variety.chip_hints(), variety_levels=variety.LEVELS,
         # The Visual wizard's cards for each side, with the sample pictures made so far (scripts/make_visual_samples.py).
-        visual_steps={side: visuals.steps(side, pictures) for side in visuals.SIDE_STEPS},
+        # Music's are the song wizard's (core/sounds.py), in the same dialog, with the song samples made so far.
+        visual_steps={**{side: visuals.steps(side, pictures) for side in visuals.SIDE_STEPS}, "music": sounds.steps(sound_samples())},
         # Whose samples each set is, and the LoRAs that pull a drawn style back towards a photo.
         visual_sets={family: model_families.family_label(family) or family for family in pictures},
         visual_realism=visuals.REALISM_LORA,
@@ -961,10 +987,13 @@ _cancelling = {"started_at": None}
 
 
 def run_saved():
-    """Whether the running job's run is saved, so it can be stopped and continued later. Upscales and Shorts can always."""
+    """
+    Whether the running job's run is saved, so it can be stopped and continued later. Upscales and Shorts can always;
+    Music keeps each song as it is made and has nothing more to save.
+    """
     run_id = (job.progress or {}).get("run_id")
     current = run_queue.current or {}
-    if current.get("pipeline") not in PIPELINES or current.get("pipeline") == "shorts" or is_upscale(current.get("argv")):
+    if current.get("pipeline") not in PIPELINES or current.get("pipeline") in ("shorts", "music") or is_upscale(current.get("argv")):
         return True
     return bool(run_id and PIPELINES[current["pipeline"]].load_run(run_id))
 

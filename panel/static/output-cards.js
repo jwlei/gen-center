@@ -121,6 +121,7 @@ const ICONS = {
   upload: ICON_SVG('<path d="M12 20V9"/><path d="m7 14 5-5 5 5"/><path d="M5 4h14"/>'),
   again: ICON_SVG('<path d="M4 12a8 8 0 0 1 13.7-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.7L4 15.5"/><path d="M4 20v-4.5h4.5"/>'),
   play: ICON_SVG('<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>'),
+  pause: ICON_SVG('<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor"/>'),
   // Into the queue: a list with one more being added.
   queue: ICON_SVG('<path d="M4 6h12M4 12h12M4 18h7"/><path d="M17 15v6M14 18h6"/>'),
   // To the top of the queue: an arrow up to a bar.

@@ -1,18 +1,18 @@
 # gen-center
 
-A self-hosted studio for AI video and image generation. One web panel drives [ComfyUI](https://github.com/comfyanonymous/ComfyUI)
+A self-hosted studio for AI video, image and music generation. One web panel drives [ComfyUI](https://github.com/comfyanonymous/ComfyUI)
 on your own GPU: it writes the prompts, queues the work, recovers from crashes, and shows what it made in a gallery
 that works as well on a phone as on a desktop.
 
-It has three sides, which share one GPU queue:
+It has four sides, which share one GPU queue:
 
-| | Shorts | Video | Image |
-|---|---|---|---|
-| Makes | Vertical YouTube Shorts from a topic: script, narration, stock footage and a lip-synced AI presenter | A film from one image and a brief, from a single 5-second clip up to 10 minutes | Sets of up to 100 images, from text or by editing images you give it |
-| Audio | Always narrated | None, an uploaded file, or text to speech | None |
-| Workflows | Those saved in ComfyUI ending in `_shorts` | Every other workflow saved in ComfyUI | Those saved in ComfyUI starting `image_` |
-| Result | Uploads to YouTube | Download | Download |
-| Details | [docs/shorts.md](docs/shorts.md) | [docs/video.md](docs/video.md) | [docs/image.md](docs/image.md) |
+| | Shorts | Video | Image | Music |
+|---|---|---|---|---|
+| Makes | Vertical YouTube Shorts from a topic: script, narration, stock footage and a lip-synced AI presenter | A film from one image and a brief, from a single 5-second clip up to 10 minutes | Sets of up to 100 images, from text or by editing images you give it | Songs with vocals from a style and lyrics, up to 6 minutes each (YuE2) |
+| Audio | Always narrated | None, an uploaded file, or text to speech | None | The song |
+| Workflows | Those saved in ComfyUI ending in `_shorts` | Every other workflow saved in ComfyUI | Those saved in ComfyUI starting `image_` | Those saved in ComfyUI starting `music_`, or that save audio |
+| Result | Uploads to YouTube | Download | Download | Play and download |
+| Details | [docs/shorts.md](docs/shorts.md) | [docs/video.md](docs/video.md) | [docs/image.md](docs/image.md) | [docs/music.md](docs/music.md) |
 
 ## Screenshots
 
@@ -54,6 +54,8 @@ On a phone, one section shows at a time, and you swipe between them:
   list before rendering. ComfyUI renders each clip (LTX-2.3, MiniMax H3, Wan) and ffmpeg joins them.
 - **Image sets.** Text to image, image to image, edit, inpaint, outpaint and "new picture from references", with
   Krea-2, Qwen-Image 2.1, MiniMax H3, Fibo or any other workflow you save in ComfyUI.
+- **Songs.** A style and lyrics with [Verse] and [Chorus] parts become songs with vocals, with YuE2 or any music
+  workflow that takes lyrics, played and downloaded in Output.
 - **Inpainting editor.** Paint what to change, or click an object to select all of it (MobileSAM on the CPU), and give
   each colour its own prompt.
 - **Visual wizard.** Pick a look card by card (style, theme, mood, light, framing, angle, lens, layout and camera
@@ -78,7 +80,7 @@ On a phone, one section shows at a time, and you swipe between them:
 
 ### Queue and reliability
 
-- **One shared GPU queue** for all three sides. Reorder it, sort it by estimated time, pause it, or put a job at the
+- **One shared GPU queue** for all four sides. Reorder it, sort it by estimated time, pause it, or put a job at the
   top. Time estimates are learned from your own past runs.
 - **Never pays twice.** A stopped or failed run continues where it left off and only redoes what you changed.
 - **Crash recovery.** A hung or crashed ComfyUI is restarted and the job retried. So is one frozen mid-render (a GPU
@@ -111,7 +113,7 @@ On a phone, one section shows at a time, and you swipe between them:
 | Backend | Python 3.11+, Flask, Server-Sent Events with gzip streaming, pydantic |
 | Frontend | Plain JavaScript, HTML and CSS, no build step |
 | Generation | ComfyUI over its HTTP and WebSocket API, PyTorch on the ComfyUI side |
-| Models | LTX-2.3, MiniMax H3, Wan, Krea-2, Qwen-Image 2.1, Fibo; local LLMs Gemma 4 and Qwen3 running inside ComfyUI |
+| Models | LTX-2.3, MiniMax H3, Wan, Krea-2, Qwen-Image 2.1, Fibo, YuE2; local LLMs Gemma 4 and Qwen3 running inside ComfyUI |
 | Cloud AI | Google Gemini (`google-genai`) for scripts, prompts, titles and text to speech; Edge TTS |
 | Media | FFmpeg (`ffmpeg-python`), Pillow, mutagen |
 | Computer vision | MediaPipe (lip-sync checks), ONNX Runtime with MobileSAM (click-to-select), NumPy |

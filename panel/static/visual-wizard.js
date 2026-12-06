@@ -16,7 +16,9 @@
 // made with it at the bottom and top of its strength range. Save switches it on with that LoRA, its strength brought
 // within the range; nothing picked there switches it off.
 const VISUAL_STEPS = PANEL_CONFIG.visual_steps;
-const VISUAL_FORMS = { image: 'formImage', video: 'formVideo' };
+const VISUAL_FORMS = { image: 'formImage', video: 'formVideo', music: 'formMusic' };
+// Music's steps are the song wizard's (core/sounds.py): a card's sample is a short song to play, not a picture.
+const VISUAL_TITLES = { image: 'Visual · image', video: 'Visual · film', music: 'Song wizard' };
 // openKinds: the kinds whose header is open, kept while the wizard is, so going between steps doesn't fold them.
 // had: what the form held when it opened, so Save still takes a Clear all of it back to nothing.
 const visualWizard = { side: null, draft: {}, step: 0, openKinds: new Set(), had: false, previewing: null, loraStep: null };
@@ -35,6 +37,38 @@ function toggleVisualFavourite(step, id) {
 }
 const VISUAL_ZOOM = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5M10.5 7.5v6M7.5 10.5h6"/></svg>';
 const VISUAL_STAR = '<svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></svg>';
+
+// --- A song card's sample (Music): one plays at a time, its buttons showing pause while it does; closing the wizard
+// stops it. The tile's button is an icon, the preview's says what it does.
+const SAMPLE_PLAY = ICONS.play;
+// The player made at the first sample played: a page that never plays one has none.
+const wizardSample = { audio: null, card: null };
+function playSample(card) {
+  const again = card && wizardSample.card === card.id;
+  stopSample();
+  if (again || !card || !card.sound) return;
+  if (!wizardSample.audio) {
+    wizardSample.audio = new Audio();
+    wizardSample.audio.addEventListener('ended', stopSample);
+  }
+  wizardSample.card = card.id;
+  wizardSample.audio.src = card.sound;
+  wizardSample.audio.play().catch(stopSample);
+  paintSample();
+}
+function stopSample() {
+  if (wizardSample.audio) wizardSample.audio.pause();
+  wizardSample.card = null;
+  paintSample();
+}
+function paintSample() {
+  for (const button of document.querySelectorAll('#visualGrid [data-listen], #visualPreviewPicture [data-listen]')) {
+    const on = button.dataset.listen === wizardSample.card;
+    if (button.classList.contains('icon-btn')) button.innerHTML = on ? ICONS.pause : SAMPLE_PLAY;
+    else button.textContent = on ? 'Stop sample' : 'Play sample';
+    button.classList.toggle('on', on);
+  }
+}
 
 const visualSelects = (side, step) => [...$(`${side}VisualBox`).querySelectorAll(step ? `select[data-visual="${step}"]` : 'select[data-visual]')];
 // The wizard's steps: the prompt's (core/visuals.py), then the LoRA step where the workflow has a LoRA to pick.
@@ -187,7 +221,7 @@ async function freshVisualSamples(side) {
 function drawVisual() {
   const { side } = visualWizard, steps = wizardSteps(side), step = steps[visualWizard.step];
   const set = visualSet(side), realism = visualRealism(side);
-  $('visualTitle').textContent = `Visual · ${side === 'video' ? 'film' : 'image'}`;
+  $('visualTitle').textContent = VISUAL_TITLES[side];
   // The steps along the top, as the page's sections are: any can be gone to at once.
   const nav = $('visualSteps');
   for (const link of nav.querySelectorAll('a')) link.remove();
@@ -202,7 +236,7 @@ function drawVisual() {
     const starred = favourites.includes(card.id);
     return `<div class="visual-tile${card.lora ? ' lora' : ''}"><button type="button" class="visual-card${fights}${card.lora ? ' lora' : ''}" role="option" data-card="${esc(card.id)}" title="${esc(card.words)}"><span class="visual-thumb">${thumb}<span class="visual-order" hidden></span></span><span class="visual-name">${esc(card.label)}</span></button>`
       + `<button type="button" class="btn icon-btn visual-star${starred ? ' on' : ''}" data-star="${esc(card.id)}" aria-pressed="${starred}" aria-label="${starred ? 'Unfavourite' : 'Favourite'} ${esc(card.label)}" title="${starred ? 'Remove from favourites' : 'Favourite'}">${VISUAL_STAR}</button>`
-      + `<span class="visual-tile-over"><button type="button" class="btn icon-btn visual-zoom" data-zoom="${esc(card.id)}" aria-label="Look closer at ${esc(card.label)}" title="Look closer">${VISUAL_ZOOM}</button></span></div>`;
+      + `<span class="visual-tile-over">${card.sound ? `<button type="button" class="btn icon-btn visual-listen" data-listen="${esc(card.id)}" aria-label="Play the sample of ${esc(card.label)}" title="Play the sample">${SAMPLE_PLAY}</button>` : ''}<button type="button" class="btn icon-btn visual-zoom" data-zoom="${esc(card.id)}" aria-label="Look closer at ${esc(card.label)}" title="Look closer">${VISUAL_ZOOM}</button></span></div>`;
   };
   // A header that folds, its count by its name and what's picked in it.
   const group = (title, cards, key) => `<details class="section visual-group" data-kind="${esc(key)}"${visualWizard.openKinds.has(key) ? ' open' : ''}><summary class="section-title"><span>${esc(title)} <span class="visual-group-count">${cards.length}</span><span class="visual-group-pick"></span></span></summary><div class="visual-grid${step.lora ? ' lora' : ''}">${cards.map(tile).join('')}</div></details>`;
@@ -264,7 +298,7 @@ function markVisual() {
     const inIt = chosen.map(id => visualCard(side, step.name, id)).filter(card => card && `${step.name}:${card.kind}` === group.dataset.kind);
     group.querySelector('.visual-group-pick').textContent = inIt.length ? ` · ${inIt.map(card => card.label).join(' + ')}` : '';
   }
-  $('visualNote').textContent = step.lora ? 'The workflow\'s own LoRA, set on Save. Each shows it at the lowest and highest strength of its range.' : '';
+  $('visualNote').textContent = step.lora ? 'The workflow\'s own LoRA, set on Save. Each shows it at the lowest and highest strength of its range.' : step.note || '';
   $('visualNote').hidden = !$('visualNote').textContent;
   // What's picked, every step's, as a small bar over the foot: each a chip of its sample small and its name, the open
   // step's lit, and an x that takes it out on a second tap (output.js secondTap).
@@ -310,6 +344,9 @@ function previewVisual(stepName, id) {
     ? loraThumb(card, visualWizard.side, false) || `<span class="visual-words">No samples yet: scripts/make_visual_samples.py --loras makes them.</span>`
     : picture
     ? `<img src="${picture.src}" alt="${esc(card.label)}">`
+    : visualWizard.side === 'music'
+    ? (card.sound ? `<button type="button" class="btn" data-listen="${esc(card.id)}">Play sample</button>`
+      : `<span class="visual-words">No sample yet: scripts/make_music_samples.py makes them.</span>`)
     : `<span class="visual-words">No sample picture yet: scripts/make_visual_samples.py makes them.</span>`);
   $('visualPreviewWords').textContent = card.words;
   // Whose sample it is: another model's, where the chosen one has none of its own, can look quite different.
@@ -572,6 +609,8 @@ $('visualGrid').addEventListener('click', e => {
   }
   const zoom = e.target.closest('[data-zoom]');
   if (zoom) { previewVisual(wizardSteps(visualWizard.side)[visualWizard.step].name, zoom.dataset.zoom); return; }
+  const listen = e.target.closest('[data-listen]');
+  if (listen) { playSample(visualCard(visualWizard.side, wizardSteps(visualWizard.side)[visualWizard.step].name, listen.dataset.listen)); return; }
   const card = e.target.closest('[data-card]');
   if (card) pickVisual(wizardSteps(visualWizard.side)[visualWizard.step].name, card.dataset.card);
 });
@@ -617,6 +656,11 @@ $('visualPreviewPick').addEventListener('click', () => {
   if (pickVisual(step, id)) $('visualPreview').close();
 });
 $('visualClose').addEventListener('click', () => $('visualWizard').close());
+$('visualWizard').addEventListener('close', stopSample);
+$('visualPreviewPicture').addEventListener('click', e => {
+  const listen = e.target.closest('[data-listen]'), [step] = visualWizard.previewing || [];
+  if (listen && step) playSample(visualCard(visualWizard.side, step, listen.dataset.listen));
+});
 $('visualSave').addEventListener('click', saveVisual);
 // The arrow keys go between steps too, where a finger would swipe.
 $('visualWizard').addEventListener('keydown', e => {

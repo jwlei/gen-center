@@ -373,11 +373,15 @@ def _image_list(image_jpeg):
 last_usage = {}
 
 
-def _ask_gemini(prompt, model, image_jpeg=None):
+def _ask_gemini(prompt, model, image_jpeg=None, audio_wav=None, timeout=None, retries=4):
     from google.genai import types  # Here, not at the top: slow to load, and most runs never ask Gemini
     config = types.GenerateContentConfig(response_mime_type="application/json", response_schema=model)
-    contents = [types.Part.from_bytes(data=image, mime_type="image/jpeg") for image in _image_list(image_jpeg)] + [prompt]
-    response = _generate(contents, config=config, timeout=int(os.getenv("GEMINI_TIMEOUT") or PLAN_TIMEOUT))
+    contents = [types.Part.from_bytes(data=image, mime_type="image/jpeg") for image in _image_list(image_jpeg)]
+    if audio_wav:
+        contents.append(types.Part.from_bytes(data=audio_wav, mime_type="audio/wav"))
+    contents.append(prompt)
+    response = _generate(contents, retries=retries, config=config,
+                         timeout=timeout or int(os.getenv("GEMINI_TIMEOUT") or PLAN_TIMEOUT))
     global last_usage
     usage = getattr(response, "usage_metadata", None)
     last_usage = {"prompt": getattr(usage, "prompt_token_count", None), "completion": getattr(usage, "candidates_token_count", None)}
@@ -388,18 +392,21 @@ def _ask_gemini(prompt, model, image_jpeg=None):
     return response.text or ""
 
 
-def _ask(llm, prompt, model, schema, image_jpeg=None, refiner=None):
+def _ask(llm, prompt, model, schema, image_jpeg=None, refiner=None, audio_wav=None, timeout=None, retries=4):
+    """The LLM's JSON reply to prompt, given images (JPEG) and a recording (WAV) to look at and hear. timeout and
+    retries: how long Gemini's each model may take and how many passes through them, where something else can step in
+    sooner than the planners' 6 minutes a model."""
     global last_usage
     last_usage = {}
     if llm == "local":
         if refiner is None:
             raise RuntimeError("The local model is not running.")
         try:
-            return refiner.plan(prompt, schema, _image_list(image_jpeg))
+            return refiner.plan(prompt, schema, _image_list(image_jpeg), [audio_wav] if audio_wav else [])
         finally:
             usage = getattr(refiner, "last_usage", None)
             last_usage = dict(usage) if isinstance(usage, dict) else {}
-    return _ask_gemini(prompt, model, image_jpeg)
+    return _ask_gemini(prompt, model, image_jpeg, audio_wav, timeout, retries)
 
 
 # --- What the pipeline asks for ---

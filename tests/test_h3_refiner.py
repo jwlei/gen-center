@@ -463,6 +463,10 @@ class H3RefinerTest(unittest.TestCase):
             body = post.call_args.kwargs["json"]
             self.assertEqual(body["response_format"]["json_schema"]["schema"], image_planner.VERSIONS_SCHEMA)
             self.assertEqual(body["messages"][0]["content"][0]["image_url"]["url"], "data:image/jpeg;base64,anBlZw==")
+            # A recording goes as llama.cpp's input_audio, heard through the projector's audio encoder.
+            refiner.plan("hear", {}, audios=[b"wav"])
+            self.assertEqual(post.call_args.kwargs["json"]["messages"][0]["content"][0],
+                             {"type": "input_audio", "input_audio": {"data": "d2F2", "format": "wav"}})
             refiner.model_id = "qwen3-14b"
             with self.assertRaisesRegex(RuntimeError, "text-only"):
                 refiner.plan("write", image_planner.VERSIONS_SCHEMA, [b"jpeg"])

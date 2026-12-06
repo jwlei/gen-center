@@ -28,21 +28,22 @@
 {# A dropdown's list is drawn by the system and shows only text: a shape mark stands in for the drawn box. #}
 {% macro shape_mark(w, h) %}{{ '□' if w == h else ('▭' if w > h else '▯') }}{% endmacro %}
 {% macro trash_icon() %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/></svg>{% endmacro %}
-{# Variety and its chips: how different the prompts the LLM writes are (a set's images, a film's clips), and what
-   changes or stays (core.variety). Each chip is a select drawn as a chip (chipSelect): saved with the form, and with
-   the run, so it comes back for the next generation and with More like this. #}
-{% macro variety_box(side, things) %}<div class="variety-box" id="{{ side }}VarietyBox">
+{# Variety and its chips: how different the prompts the LLM writes are (a set's images, a film's clips, a run's songs),
+   and what changes or stays (core.variety). Each chip is a select drawn as a chip (chipSelect): saved with the form, and
+   with the run, so it comes back for the next generation and with More like this. A side with chips of its own (Music)
+   gives its levels, chip groups, hints and default level. #}
+{% macro variety_box(side, things, levels=None, groups=None, hints=None, default='mixed') %}<div class="variety-box" id="{{ side }}VarietyBox">
   <div class="options-subtitle"><label for="{{ side }}Variety">Variety</label>{{ hint_button(side ~ 'VarietyHelp', 'variety') }}</div>
   <div class="field-help variety-help" id="{{ side }}VarietyHelp" hidden>
     <div class="hint">How different the prompts the writer makes are from one {{ things }} to the next.</div>
-    <dl class="variety-terms">{% for name, what in variety_levels %}<dt>{{ name }}</dt><dd>{{ what }}</dd>{% endfor %}</dl>
+    <dl class="variety-terms">{% for name, what in levels or variety_levels %}<dt>{{ name }}</dt><dd>{{ what }}</dd>{% endfor %}</dl>
     <div class="hint">Each chip, tapped: once it varies (↻), twice it stays the same in every {{ things }} (=), a third time it's left to the writer. Kept ones are described in the same words each time.</div>
-    <dl class="variety-terms">{% for label, what in variety_hints %}<dt>{{ label|capitalize }}</dt><dd>{{ what }}</dd>{% endfor %}</dl>
+    <dl class="variety-terms">{% for label, what in hints or variety_hints %}<dt>{{ label|capitalize }}</dt><dd>{{ what }}</dd>{% endfor %}</dl>
   </div>
   <select id="{{ side }}Variety" name="variety" data-segmented>
-    <option value="slight">Slight</option><option value="mixed" selected>Mixed</option><option value="wide">Wide</option>
+    {% for level in ('slight', 'mixed', 'wide') %}<option value="{{ level }}"{% if level == default %} selected{% endif %}>{{ level|capitalize }}</option>{% endfor %}
   </select>
-  {% for heading, chips in variety_chip_groups %}<div class="variety-chips" role="group" aria-label="{{ heading }}: what changes and what stays from one {{ things }} to the next">
+  {% for heading, chips in groups or variety_chip_groups %}<div class="variety-chips" role="group" aria-label="{{ heading }}: what changes and what stays from one {{ things }} to the next">
     <span class="variety-chips-heading">{{ heading }}</span>{% for name, words in chips %}<select name="chip_{{ name }}" data-chip="{{ words|capitalize }}" aria-label="{{ words|capitalize }}"><option value="">{{ words|capitalize }}: up to the writer</option><option value="vary">{{ words|capitalize }}: varies</option><option value="keep">{{ words|capitalize }}: stays the same</option></select>{% endfor %}
   </div>{% endfor %}
 </div>{% endmacro %}
@@ -64,7 +65,7 @@
    sends (visual_<step>, a blend's second and third visual_style_2 and _3), kept in presets like any field; one left
    empty sends nothing. The Prompt's help shows at the top of the wizard.
 #}
-{% macro visual_box(side) %}<span class="visual-box" id="{{ side }}VisualBox"><button type="button" class="hint-toggle visual-wand" data-visual-open="{{ side }}" aria-haspopup="dialog" aria-controls="visualWizard" aria-label="Visual: style, framing, lens, composition and light" title="Visual: style, framing, lens, composition and light"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4-11 11 5 5 11-11-5-5z"/><path d="m12 7 5 5"/><path d="M19 2v3M17.5 3.5h3M5 3v2M4 4h2M20 15v2M19 16h2"/></svg></button>{% for step in visual_steps[side] %}{% for field in step.fields %}<select name="{{ field }}" data-visual="{{ step.name }}" data-native hidden aria-label="{{ step.heading }}{% if not loop.first %} {{ loop.index }}{% endif %}"><option value=""></option>{% for card in step.cards %}<option value="{{ card.id }}">{{ card.label }}</option>{% endfor %}</select>{% endfor %}{% endfor %}</span>{% endmacro %}
+{% macro visual_box(side) %}{% set what = 'Song wizard: language, occasion, genre, mood, voice, tempo, instruments and sound' if side == 'music' else 'Visual: style, framing, lens, composition and light' %}<span class="visual-box" id="{{ side }}VisualBox"><button type="button" class="hint-toggle visual-wand" data-visual-open="{{ side }}" aria-haspopup="dialog" aria-controls="visualWizard" aria-label="{{ what }}" title="{{ what }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4-11 11 5 5 11-11-5-5z"/><path d="m12 7 5 5"/><path d="M19 2v3M17.5 3.5h3M5 3v2M4 4h2M20 15v2M19 16h2"/></svg></button>{% for step in visual_steps[side] %}{% for field in step.fields %}<select name="{{ field }}" data-visual="{{ step.name }}" data-native hidden aria-label="{{ step.heading }}{% if not loop.first %} {{ loop.index }}{% endif %}"><option value=""></option>{% for card in step.cards %}<option value="{{ card.id }}">{{ card.label }}</option>{% endfor %}</select>{% endfor %}{% endfor %}</span>{% endmacro %}
 {% macro visual_summary(side) %}<div class="visual-summary" id="{{ side }}VisualSummary" hidden></div>{% endmacro %}
 {% macro hint_button(target, label) %}<button type="button" class="hint-toggle" data-hint-target="{{ target }}" aria-controls="{{ target }}" aria-expanded="false" aria-label="About {{ label }}"><span class="res-info-mark" aria-hidden="true">i</span></button>{% endmacro %}
 {% macro field_heading(field, label, target) %}<div class="field-heading"><label for="{{ field }}">{{ label }}</label>{{ hint_button(target, label) }}</div>{% endmacro %}
@@ -290,6 +291,7 @@
   <button type="button" id="switchShorts" data-pipeline="shorts" role="tab">Shorts<span class="dot on hidden"></span></button>
   <button type="button" id="switchVideo" data-pipeline="video" role="tab">Video<span class="dot on hidden"></span></button>
   <button type="button" id="switchImage" data-pipeline="image" role="tab">Image<span class="dot on hidden"></span></button>
+  <button type="button" id="switchMusic" data-pipeline="music" role="tab">Music<span class="dot on hidden"></span></button>
 </div>
 </div>
 <form class="card pipeline-form only-shorts" id="formShorts">
@@ -879,6 +881,125 @@
   </details>
 </form>
 
+<!-- Music: songs from a style and lyrics, with a workflow saved in ComfyUI as music_<something> (panel/music.py). -->
+<form class="card pipeline-form only-music" id="formMusic">
+  <div class="workflow-in">
+    <div class="workflow-head"><span class="field-heading"><label for="musicWorkflow">Workflow</label>{{ workflow_hint('music') }}</span><span class="workflow-actions" data-workflow-actions="music"><button type="button" class="use-default" data-defaults="musicOptionsBox" hidden title="Reset to the workflow's settings as saved in ComfyUI" aria-label="Reset to the workflow's settings as saved in ComfyUI"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10a9 9 0 1 1 2 9M3 4v6h6"/></svg></button></span></div>
+    <div class="field-help" id="musicWorkflowHelp" hidden><div class="hint">The workflows saved in ComfyUI with a name starting music_, or that save audio. For YuE2, open its Text to Music template in ComfyUI and save it as music_YuE2.</div></div>
+    <select id="musicWorkflow" name="workflow"></select>
+  </div>
+
+  <details class="section" id="musicSetup" open>
+    <summary class="section-title">Setup</summary>
+    <div class="stepper-line">
+      <label for="musicCount">Amount</label>
+      <div class="count-stepper">
+        <button type="button" id="musicCountDown" aria-label="Fewer songs">−</button>
+        <input id="musicCount" name="count" type="number" min="1" max="{{ music_limits.songs }}" value="1" inputmode="numeric">
+        <button type="button" id="musicCountUp" aria-label="More songs">+</button>
+      </div>
+    </div>
+    <div class="stepper-line">
+      <label for="musicSeconds">Length (s)</label>
+      <div class="count-stepper">
+        <button type="button" id="musicSecondsDown" aria-label="Shorter">−</button>
+        <input id="musicSeconds" name="seconds" type="number" min="{{ music_limits.seconds[0] }}" max="{{ music_limits.seconds[1] }}" step="10" value="{{ music_limits.seconds[2] }}" inputmode="numeric">
+        <button type="button" id="musicSecondsUp" aria-label="Longer">+</button>
+      </div>
+    </div>
+    <div class="hint">The longest a song may be: the model can end it sooner, and long style and lyrics leave it less room.</div>
+    <!-- A song made from part of a recording (pipelines/music/edits.py): what can be made depends on the workflow's model. -->
+    {{ field_heading('musicSource', 'From a recording', 'musicSourceHelp') }}
+    <div class="field-help" id="musicSourceHelp" hidden><div class="hint">A link (YouTube, or any site yt-dlp reads) or an audio file of your own, to make a song from part of it. Leave it empty for a new song. For your own use: don't publish songs made from other people's recordings.</div></div>
+    <div class="music-source-line">
+      <input id="musicSource" name="source" type="url" autocomplete="off" placeholder="https://youtu.be/...">
+      <button type="button" class="btn" id="musicSourceUpload">Upload</button>
+      <input type="file" id="musicSourcePicker" accept="audio/*,video/*" hidden>
+    </div>
+    <input type="hidden" id="musicSourceFile" name="source_file">
+    <input type="hidden" id="musicSourceLabel" name="source_label">
+    <div class="music-source-line" id="musicSourceChosen" hidden>
+      <span class="hint" id="musicSourceName"></span>
+      <button type="button" class="btn icon-btn" id="musicSourceClear" aria-label="Remove the uploaded file" title="Remove the uploaded file">✕</button>
+    </div>
+    <div id="musicSourceBox" hidden>
+      <div class="option-row">
+        <label for="musicEdit">Make</label>
+        <select id="musicEdit" name="source_edit" class="option-choice">
+          {% for edit in music_edits %}<option value="{{ edit.id }}" data-model="{{ edit.model }}" data-label="{{ edit.label }}" data-hint="{{ edit.hint }}" data-keeps-length="{{ '1' if edit.keeps_length else '' }}">{{ edit.label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="hint" id="musicEditHint"></div>
+      <div class="option-row">
+        <label for="musicSourceStart">Part</label>
+        <input id="musicSourceStart" name="source_start" class="music-time" autocomplete="off" placeholder="0:00" aria-label="Start">
+        <span>to</span>
+        <input id="musicSourceEnd" name="source_end" class="music-time" autocomplete="off" placeholder="+ Length" aria-label="End">
+      </div>
+      <label class="check"><input type="hidden" name="source_match" value="0"><input type="checkbox" id="musicSourceMatch" name="source_match" value="1" checked>
+        <span>As long as the source</span></label>
+      <div class="hint" id="musicPartHint">Where the part starts and ends, as m:ss. Without an end, it goes on for Length.</div>
+      <div id="musicStrengthBox">
+        <div class="option-row">
+          <label for="musicSourceStrength">Strength</label>
+          <input id="musicSourceStrength" name="source_strength" type="number" min="{{ music_limits.strength[0] }}" max="{{ music_limits.strength[1] }}" step="0.05" value="{{ music_limits.strength[2] }}">
+        </div>
+        <label class="check"><input type="hidden" name="source_splice" value="0"><input type="checkbox" id="musicSourceSplice" name="source_splice" value="1" checked>
+          <span>Put it back in the whole song</span></label>
+      </div>
+    </div>
+  </details>
+
+  <details class="section" id="musicSong" open>
+    <summary class="section-title">Song</summary>
+    <!-- Who writes the song, as on Image and Video: an LLM from your idea (pipelines/music/writer.py), or Exact. -->
+    <label for="musicPromptMode">Song</label>
+    <select id="musicPromptMode" name="prompt_mode" data-segmented>
+      <option value="llm">LLM</option>
+      <option value="direct">Exact</option>
+    </select>
+    <div id="musicLlmBox">
+      <select id="musicLlm" name="llm" aria-label="Song writing model">
+        {% for llm in llms %}<option value="{{ llm.name }}" {% if not llm.ready %}disabled{% endif %}{% if llm.name == default_llm %} selected{% endif %}>{{ llm.label }}{% if not llm.ready %} (no key in .env){% endif %}</option>{% endfor %}
+      </select>
+      <div id="musicLocalModelBox" hidden>
+        <select id="musicLocalModel" class="local-model-select" name="local_model" aria-label="Local song writing model">
+          {% for model in local_models %}<option value="{{ model.id }}"{% if model.id == settings.local_llm_model %} selected{% endif %}>{{ model.label }}{% if model.vision %}-v{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <!-- The wand opens the song wizard (core/sounds.py): its picks show as chips under the box. -->
+    <div class="field-heading"><label for="musicStyle">Style</label>{{ hint_button('musicStyleHelp', 'Style') }}{{ visual_box('music') }}</div>
+    <div class="field-help" id="musicStyleHelp" hidden><div class="hint" id="musicStyleHint">Genre, voice, language, tempo, instruments and mood, such as: warm indie pop, expressive female vocal, English, 96 BPM, bright guitars, uplifting. Musical directions go here, not in the lyrics.</div></div>
+    <textarea id="musicStyle" name="style" maxlength="{{ music_limits.style }}" autocomplete="off" placeholder="e.g. Upbeat indie pop, warm female vocals, bright electric guitars, punchy drums, 110 BPM"></textarea>
+    {{ visual_summary('music') }}
+    {{ field_heading('musicLyrics', 'Lyrics', 'musicLyricsHelp') }}
+    <div class="field-help" id="musicLyricsHelp" hidden><div class="hint" id="musicLyricsHint">Only the words to sing. Put [Verse], [Chorus], [Bridge] or [Outro] on a line of its own before each part, with an empty line between parts.</div></div>
+    <textarea id="musicLyrics" name="lyrics" class="music-lyrics" maxlength="{{ music_limits.lyrics }}" autocomplete="off" placeholder="[Verse]&#10;Morning light across the window&#10;&#10;[Chorus]&#10;Run with me into the sunlight"></textarea>
+    <label for="musicTitle">Title</label>
+    <input id="musicTitle" name="title" maxlength="60" autocomplete="off" placeholder="Its first sung line">
+    <!-- How different a run's songs are, when the LLM writes several (core/variety.py MUSIC_CHIPS). -->
+    {{ variety_box('music', 'song', music_variety.levels, music_variety.groups, music_variety.hints, music_variety.default) }}
+  </details>
+
+  <details class="section" id="musicOptions" hidden>
+    <summary class="section-title">Workflow settings</summary>
+    <div id="musicNegativeSlot" class="negative-slot" hidden></div>
+    <div id="musicOptionsBox"></div>
+  </details>
+
+  <details class="section" id="musicOther">
+    <summary class="section-title">Other</summary>
+    <label for="musicSeed">Seed</label>
+    <div class="seed-line">
+      <input id="musicSeed" name="seed" inputmode="numeric" autocomplete="off" placeholder="Random" pattern="[0-9]*">
+      <button type="button" class="ghost" data-seed-pick="musicSeed" title="Pick a random seed to keep" aria-label="Pick a random seed to keep"></button>
+      <button type="button" class="ghost" data-seed-clear="musicSeed" title="Back to random" aria-label="Back to a random seed every time">✕</button>
+    </div>
+    <div class="hint">Each song after the first gets the next seed.</div>
+  </details>
+</form>
+
 </div>
 
 <div class="side" data-page="quota">
@@ -913,6 +1034,7 @@
   <div class="collections not-shorts" id="collections" hidden></div>
   <div class="carousel only-shorts" id="videos"></div>
   <div class="not-shorts" id="imageSets"></div>
+  <div class="only-music music-list" id="songs"></div>
   <div class="cnav only-shorts" id="cnav" hidden>
     <button type="button" id="prevVid" aria-label="Previous video">‹</button>
     <span id="vidPos"></span>
@@ -1061,6 +1183,7 @@
   <div class="settings-row"><label for="defaultShorts">Shorts</label><select id="defaultShorts" data-side="shorts"></select></div>
   <div class="settings-row"><label for="defaultVideo">Video</label><select id="defaultVideo" data-side="video"></select></div>
   <div class="settings-row"><label for="defaultImage">Image</label><select id="defaultImage" data-side="image"></select></div>
+  <div class="settings-row"><label for="defaultMusic">Music</label><select id="defaultMusic" data-side="music"></select></div>
   <div class="settings-group"><span id="editPresetTitle">Image edit (the pen in the viewer)</span>{{ hint_button('editPresetHelp', 'image edit presets') }}</div>
   <div class="hint" id="editPresetHelp" hidden>The image preset Edit opens Generate with, the picture as image 1.</div>
   <div class="settings-row"><select id="editPreset" aria-labelledby="editPresetTitle"></select></div>
@@ -1541,6 +1664,7 @@
 <script defer src="{{ url_for('static', filename='polling.js') }}"></script>
 <script defer src="{{ url_for('static', filename='workflow-view.js') }}"></script>
 <script defer src="{{ url_for('static', filename='generation-actions.js') }}"></script>
+<script defer src="{{ url_for('static', filename='music.js') }}"></script>
 <script defer src="{{ url_for('static', filename='navigation.js') }}"></script>
 <script defer src="{{ url_for('static', filename='prompt-editor.js') }}"></script>
 <script defer src="{{ url_for('static', filename='chat.js') }}"></script>

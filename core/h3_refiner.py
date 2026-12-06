@@ -494,17 +494,21 @@ class Refiner:
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
             raise RuntimeError(f"Could not get a reply: {e}") from e
 
-    def plan(self, prompt, schema, images=()):
-        if panel_settings.model_family(self.model_id) == "qwen3-14b" and images:
-            raise RuntimeError("Qwen3 14B is text-only and cannot analyze attached images. Choose Gemma 4 in Settings.")
-        if images and not self.projector:
-            raise RuntimeError("The local model was started without its vision projector, so it can't see the attached images.")
+    def plan(self, prompt, schema, images=(), audios=()):
+        """The model's JSON reply to prompt, given images (JPEG) to look at and recordings (16 kHz WAV) to hear: Gemma
+        4 hears through its projector's audio encoder, about 30 seconds at a time (given a whole song, it said nothing)."""
+        if panel_settings.model_family(self.model_id) == "qwen3-14b" and (images or audios):
+            raise RuntimeError("Qwen3 14B is text-only and cannot analyze attached images or audio. Choose Gemma 4 in Settings.")
+        if (images or audios) and not self.projector:
+            raise RuntimeError("The local model was started without its vision projector, so it can't see or hear what's attached.")
         content = [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," +
                     base64.b64encode(image).decode("ascii")}} for image in images]
+        content += [{"type": "input_audio", "input_audio": {"data": base64.b64encode(audio).decode("ascii"), "format": "wav"}}
+                    for audio in audios]
         content.append({"type": "text", "text": prompt})
         try:
             if hasattr(self, "_token_stop"):
-                self._token_event("request", kind="plan", image_count=len(images),
+                self._token_event("request", kind="plan", image_count=len(images), audio_count=len(audios),
                                   input_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
                                   schema_sha256=hashlib.sha256(json.dumps(schema, sort_keys=True).encode()).hexdigest(),
                                   max_tokens=PLAN_TOKENS, enable_thinking=False, temperature=0.7)

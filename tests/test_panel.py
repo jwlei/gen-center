@@ -3031,7 +3031,7 @@ class PanelTest(unittest.TestCase):
             self.assertFalse(self.client.get("/api/settings").get_json()["settings"]["low_priority"])
             saved = self.client.post("/api/settings", json={"low_priority": True, "default_workflow": {"image": "image_x", "bogus": "y"}}).get_json()
             self.assertTrue(saved["settings"]["low_priority"])
-            self.assertEqual(saved["settings"]["default_workflow"], {"shorts": "", "video": "", "image": "image_x"})
+            self.assertEqual(saved["settings"]["default_workflow"], {"shorts": "", "video": "", "image": "image_x", "music": ""})
             self.assertFalse(saved["settings"]["pin_progress"], "the progress bar is not pinned until asked")
             self.assertTrue(self.client.post("/api/settings", json={"pin_progress": True}).get_json()["settings"]["pin_progress"])
             self.assertTrue(webapp.settings.load()["pin_progress"], "kept")

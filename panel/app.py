@@ -1,5 +1,5 @@
 """The panel with all its pipelines on it."""
-from panel import image, image_tools, server, shorts, video  # noqa: F401, each adds its side to the server
+from panel import image, image_tools, music, server, shorts, video  # noqa: F401, each adds its side to the server
 from panel import collections  # noqa: F401, after the sides: it builds on them
 from panel import trash  # noqa: F401, the bin: what is deleted waits there 3 days
 from panel import stats  # noqa: F401, Statistics' record of what was deleted

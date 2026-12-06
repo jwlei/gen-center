@@ -195,15 +195,31 @@ function drawSelectMenu(select) {
     ? `<div class="select-menu-group">${esc(child.label)}</div>` + [...child.children].filter(o => !o.hidden).map(button).join('')
     : child.hidden ? '' : button(child)).join('');
 }
+// A dropdown is no text input. The press that opens ours is kept from the browser, so the text box typed in last keeps
+// the focus, and a phone keeps its keyboard up or brings it back while you choose: the focus leaves it first, as it
+// does for the browser's own list.
+const TEXT_BOX = 'textarea, [contenteditable="true"], input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=button], [type=submit], [type=reset])';
+function leaveTextBox() {
+  const active = document.activeElement;
+  if (active && active !== document.body && active.matches(TEXT_BOX)) active.blur();
+}
 function openSelectMenu(select) {
   const menu = $('selectMenu');
+  leaveTextBox();
   // What lists its options as it opens (the workflow lists) is told it was opened.
   select.dispatchEvent(new Event('focus'));
   // In a dialog, the menu goes in it: a dialog is drawn over everything outside it.
   const home = select.closest('dialog') || document.body;
   if (menu.parentNode !== home) home.appendChild(menu);
   drawSelectMenu(select);
-  const box = select.getBoundingClientRect(), room = window.innerHeight;
+  placeSelectMenu(select);
+  menu.hidden = false;
+  menuSelectOpen = select;
+  const chosen = menu.querySelector('.selected');
+  if (chosen) chosen.scrollIntoView({ block: 'nearest' });
+}
+function placeSelectMenu(select) {
+  const menu = $('selectMenu'), box = select.getBoundingClientRect(), room = window.innerHeight;
   const below = room - box.bottom - 12, above = box.top - 12, downward = below >= 160 || below >= above;
   // As wide as its select, straight under or over it.
   menu.style.width = `${box.width}px`;
@@ -212,15 +228,24 @@ function openSelectMenu(select) {
   menu.style.top = downward ? `${box.bottom + 4}px` : '';
   menu.style.bottom = downward ? '' : `${room - box.top + 4}px`;
   menu.classList.toggle('upward', !downward);
-  menu.hidden = false;
-  menuSelectOpen = select;
-  const chosen = menu.querySelector('.selected');
-  if (chosen) chosen.scrollIntoView({ block: 'nearest' });
 }
 function toggleSelectMenu(select) {
   if (menuSelectOpen === select) closeSelectMenu();
   else { closeSelectMenu(); openSelectMenu(select); }
 }
+// A tap's echo: Firefox for Android still sends a tap's mouse events and click after its touchend was cancelled
+// (Mozilla bug 819102), so a tap that opened the list would arrive again, as a press that shuts it and a click that can
+// put the focus in a text box. Outside the list, those are dropped for a moment after a tap opened it.
+const TAP_ECHO_MS = 800;
+let menuTapAt = 0;
+const tapEcho = e => Date.now() - menuTapAt < TAP_ECHO_MS && !(e.target.closest && e.target.closest('#selectMenu'));
+for (const kind of ['mousedown', 'mouseup', 'click']) {
+  document.addEventListener(kind, e => { if (tapEcho(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+}
+// While the list is open, nothing it does may bring up a phone's keyboard: a text box that gets the focus loses it.
+document.addEventListener('focusin', e => {
+  if (menuSelectOpen && e.target.matches && e.target.matches(TEXT_BOX)) e.target.blur();
+}, true);
 // The browser's own list never opens: a press, a tap that didn't scroll, or Enter, Space or Alt+Down opens ours.
 document.addEventListener('mousedown', e => {
   const select = e.target.closest && e.target.closest('select');
@@ -237,6 +262,7 @@ document.addEventListener('touchend', e => {
   menuTouch = null;
   if (!touch || !end || Math.hypot(end.clientX - touch.x, end.clientY - touch.y) > 10) return;
   e.preventDefault();
+  menuTapAt = Date.now();
   toggleSelectMenu(touch.select);
 }, { capture: true });
 document.addEventListener('keydown', e => {
@@ -261,7 +287,15 @@ document.addEventListener('pointerdown', e => {
 }, true);
 // Its place goes with the page: scrolled or resized, it closes rather than float away from its select.
 document.addEventListener('scroll', e => { if (menuSelectOpen && !(e.target.closest && e.target.closest('#selectMenu'))) closeSelectMenu(); }, true);
-window.addEventListener('resize', closeSelectMenu);
+// Turned or made narrower, it closes. Only taller or shorter (a phone's keyboard going away as it opens), it moves to its
+// select's new place.
+let menuWidth = window.innerWidth;
+window.addEventListener('resize', () => {
+  const turned = window.innerWidth !== menuWidth;
+  menuWidth = window.innerWidth;
+  if (turned) closeSelectMenu();
+  else if (menuSelectOpen) placeSelectMenu(menuSelectOpen);
+});
 // All that the kind decides: Output, its collections, and Finished.
 function redrawFiltered() {
   $('videos').dataset.key = $('imageSets').dataset.key = '';

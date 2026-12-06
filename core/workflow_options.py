@@ -271,7 +271,10 @@ def _face_choices(instance, subgraph, prefix, label):
 
 
 def _words(label):
-    return _spelled_out(" ".join(label.replace("_", " ").split()).capitalize().replace("Lora", "LoRA").replace("lora", "LoRA"))
+    """A name as a sentence: "enable_turbo_mode" is Enable turbo mode. An acronym keeps its capitals: "ABC_planning" is
+    ABC planning, not Abc planning."""
+    words = [word if len(word) > 1 and word.isupper() else word.lower() for word in label.replace("_", " ").split()]
+    return _spelled_out(" ".join(words).replace("lora", "LoRA").replace("LORA", "LoRA"))
 
 
 def _spelled_out(label):
@@ -326,7 +329,7 @@ def _face_settings(instance, subgraph, info):
         elif entry["type"] == "COMBO":
             kind, name = _inner_input(subgraph, slot)
             spec = sw._input_spec(info.get(kind, {})).get(name) if kind else None
-            choices = sw._options(spec) if spec else None
+            choices = sw.dropdown_choices(spec) if spec else None
             if choices and len(choices) > 1:
                 found.append({**common, "kind": "choice", "choices": [str(choice) for choice in choices]})
     return _face_lora(found, switches, labels)
@@ -644,7 +647,7 @@ def _distinct(found):
 def _combo(info, class_type, name):
     """The values ComfyUI offers this node's input, or []."""
     inputs = sw._input_spec(info.get(class_type, {}))
-    return list(sw._options(inputs[name]) or []) if name in inputs else []
+    return list(sw.dropdown_choices(inputs[name]) or []) if name in inputs else []
 
 
 FLOATS = (int, float)
@@ -1270,6 +1273,110 @@ def _tune(api, info, chosen):
     return options
 
 
+# The music models' own settings (the Music side), each as its node has it and ComfyUI describes it (object_info: its
+# kind, limits, choices and tooltip). By node: the start of each setting's id. YuE2's planner writes the score its music
+# node then plays, so the planner's go under ABC planning. What the pipeline fills is left out: the style, lyrics, length
+# and seed, and the links between nodes.
+MUSIC_NODES = {"YuE2GenerateMusic": "song", "TextEncodeAceStepAudio1.5": "song", "YuE2GenerateABC": "plan",
+               "ModelSamplingAuraFlow": "model"}
+MUSIC_FILLED = {"style", "tags", "prompt", "lyrics", "abc", "seed", "max_duration", "duration", "seconds"}
+# Set the same on every node that has it, as one setting: YuE2's planner and music node read one score, in one mode.
+MUSIC_SHARED = {"mode"}
+# What the song is, before how it's sampled: shown first, the rest after.
+MUSIC_MAIN = {"bpm", "keyscale", "timesignature", "language", "mode"}
+MUSIC_LABELS = {"bpm": "BPM", "keyscale": "Key", "timesignature": "Beats per bar", "language": "Language", "mode": "Score",
+                "generate_audio_codes": "Audio codes", "cfg_scale": "Guidance", "temperature": "Temperature", "top_p": "Top P",
+                "top_k": "Top K", "min_p": "Min P", "repetition_penalty": "Repetition penalty", "penalty_window": "Penalty window",
+                "max_abc_tokens": "Score length", "shift": "Shift"}
+MUSIC_HINTS = {
+    "bpm": "The song's tempo, in beats per minute.",
+    "keyscale": "The key the song is in.",
+    "timesignature": "Beats in a bar: 4 for most songs, 3 for a waltz, 6 for a lilting one.",
+    "language": "The language the lyrics are sung in.",
+    "mode": "Full plans the melody and its chords; Melody only the melody, as a cover does.",
+    "generate_audio_codes": "ACE-Step's language model plans the song as audio codes first: slower, and better songs. "
+                            "Off for a song made from a source, which is its plan then: the pipeline turns it off itself.",
+    "cfg_scale": "How hard the style and lyrics steer the model, against what it would make anyway. 1 is off; higher "
+                 "follows them more closely and can sound forced.",
+    "temperature": "How freely each next piece is picked: lower stays nearer the likeliest song, higher is more varied "
+                   "and can lose the thread.",
+    "top_p": "Picks only among the likeliest pieces that together make up this share: lower is safer, higher more varied.",
+    "top_k": "Picks only among this many of the likeliest pieces (0: no limit).",
+    "min_p": "Leaves out pieces less likely than this share of the likeliest one (0: off).",
+    "repetition_penalty": "Above 1 makes it less likely to repeat what it just made. Too high, and a chorus can't come back.",
+    "max_abc_tokens": "The longest the score may be, in tokens. The template's 8192 is enough for a long song.",
+    "shift": "How the noise schedule leans: higher spends more steps on the song's overall shape, lower on detail. "
+             "ACE-Step's template uses 3.",
+}
+
+
+def _music_spec(info, class_type, name):
+    """An input's description in object_info: (kind, {its settings}), or (None, {})."""
+    inputs = (info.get(class_type) or {}).get("input") or {}
+    spec = (inputs.get("required") or {}).get(name) or (inputs.get("optional") or {}).get(name)
+    if not spec:
+        return None, {}
+    extra = spec[1] if len(spec) > 1 and isinstance(spec[1], dict) else {}
+    if isinstance(spec[0], list):
+        return "COMBO", {**extra, "options": spec[0]}
+    return spec[0], extra
+
+
+def _music_option(option_id, label, value, kind, spec):
+    """The form's option for one input, or None for one it doesn't offer (text, an input it can't say the kind of)."""
+    hint = MUSIC_HINTS.get(option_id.split("_", 1)[1]) or spec.get("tooltip")
+    option = {"id": option_id, "label": label, **({"hint": hint} if hint else {})}
+    if kind == "BOOLEAN" and isinstance(value, bool):
+        return {**option, "kind": "switch", "default": ON if value else OFF}
+    if kind == "COMBO" and spec.get("options"):
+        return {**option, "kind": "choice", "choices": [str(choice) for choice in spec["options"]], "default": str(value)}
+    if kind in ("INT", "FLOAT") and isinstance(value, (int, float)) and not isinstance(value, bool):
+        step = spec.get("step") or (1 if kind == "INT" else 0.01)
+        return {**option, "kind": "number", "default": str(value), "min": spec.get("min", 0), "max": spec.get("max", 10 ** 6),
+                "step": step}
+    return None
+
+
+def _music_settings(api, info, chosen, options):
+    """
+    The music models' own settings (MUSIC_NODES): one option an input, as its node has it, the chosen value set where
+    it differs. The planner's go under the switch that turns planning on, where there is one. Returns the options.
+    """
+    found, targets = {}, {}
+    planning = next((option for option in options if option["kind"] == "switch" and "abc" in option["label"].lower()), None)
+    for node_id, node in sorted(api.items(), key=lambda item: list(MUSIC_NODES).index(item[1]["class_type"])
+                                if item[1]["class_type"] in MUSIC_NODES else len(MUSIC_NODES)):
+        prefix = MUSIC_NODES.get(node["class_type"])
+        if not prefix:
+            continue
+        for name, value in node["inputs"].items():
+            if name in MUSIC_FILLED or isinstance(value, list):
+                continue
+            option_id = f"song_{name}" if name in MUSIC_SHARED else f"{prefix}_{name}"
+            if option_id in found:
+                targets[option_id].append(node_id)
+                continue
+            option = _music_option(option_id, MUSIC_LABELS.get(name, _words(name)), value, *_music_spec(info, node["class_type"], name))
+            if not option:
+                continue
+            if name not in MUSIC_MAIN:
+                option["advanced"] = True
+            if prefix == "plan" and planning:
+                option["parent"] = planning["id"]
+                planning["rows"] = True
+            found[option_id], targets[option_id] = option, [node_id]
+    for option_id, option in found.items():
+        if option_id not in chosen or str(chosen[option_id]) == option["default"]:
+            continue
+        for node_id in targets[option_id]:
+            name = option_id.split("_", 1)[1]
+            kind, _ = _music_spec(info, api[node_id]["class_type"], name)
+            value = chosen[option_id]
+            api[node_id]["inputs"][name] = (value == ON if option["kind"] == "switch" else int(float(value)) if kind == "INT"
+                                            else float(value) if kind == "FLOAT" else str(value))
+    return list(found.values())
+
+
 # MiniMax H3's latent upscaler (Comfyui_Minimax_h3_latent_Upscaler): the clip is made at the size chosen, its video latent
 # made bigger, then a short second pass draws the detail in at the new size. How much it draws again is the preset: the
 # first sigma of that pass, out of the H3 turbo schedule (0.9231, 0.8780, 0.8000, 0.6316, 0.3158, 0).
@@ -1632,7 +1739,7 @@ def _node_defaults(info, class_type):
         if name == "model":
             continue
         extra = config[1] if len(config) > 1 and isinstance(config[1], dict) else {}
-        choices = sw._options(config)
+        choices = sw.dropdown_choices(config)
         value = extra.get("default", choices[0] if choices else None)
         if value is not None:
             values[name] = value
@@ -1729,9 +1836,10 @@ def convert(ui, info, chosen=None, pipeline="image"):
     """The workflow made for this side (image, video or shorts) with these options. Returns (api, fields, model, options). Raises Unusable."""
     options = describe(ui, info, pipeline)
     chosen = upgraded(chosen, options)
-    api = sw.to_api(_before(ui, options, chosen), info, images=pipeline == "image", enhance=chosen.get("prompt_enhancer") == ON)
+    makes = {"image": "image", "music": "audio"}.get(pipeline, "video")
+    api = sw.to_api(_before(ui, options, chosen), info, makes=makes, enhance=chosen.get("prompt_enhancer") == ON)
     # References that grow, such as Fibo 2.0's 16 or MiniMax H3's: a saved workflow wires one or two. Shorts gives one.
-    if pipeline != "shorts":
+    if pipeline not in ("shorts", "music"):
         sw._grow_references(api, info)
     # Before the LoRAs are matched to it: they go with the model picked, not the one the workflow was saved with.
     picker = _model_choice(api, info, chosen)
@@ -1754,6 +1862,8 @@ def convert(ui, info, chosen=None, pipeline="image"):
         if "steps" in chosen:
             api[node_id]["inputs"][name] = int(float(chosen["steps"]))
     options += _tune(api, info, chosen)
+    if pipeline == "music":
+        options += _music_settings(api, info, chosen, options)
     if pipeline == "image":
         # Before the upscale, which refines with whatever samples last.
         options += _h3_image_steer(api, info, chosen)
@@ -1774,6 +1884,8 @@ def convert(ui, info, chosen=None, pipeline="image"):
     _validate_loras(api, model, native)
     if pipeline == "image":
         return api, sw.find_image_fields(api, info), sw.image_model(api), options
+    if pipeline == "music":
+        return api, sw.find_music_fields(api), None, options
     return api, sw.find_fields(api, info, needs_audio=pipeline == "shorts"), None, options
 
 
@@ -1875,6 +1987,10 @@ HINTS_BY_LABEL = {
     "2nd pass": HINTS[SECOND_PASS], "2nd Pass": HINTS[SECOND_PASS], "Enhancer": HINTS["group_enhancer"],
     "Color correction": HINTS["group_color_correction"], "Add noise (film grain)": HINTS["group_noise"],
     "Sharpen": HINTS["group_sharpen"], "Denoise": DENOISE_HINT,
+    # YuE2's Text to Music template (its note in ComfyUI): the switch on its face, a planner node before the music one.
+    "ABC planning": "Writes the song out first as sheet music (ABC notation: its melody, and its chords in the "
+                    "template's Full mode), then plays and sings it from that plan. The template recommends it for most "
+                    "songs. Off, the music is made straight from the style and lyrics, which skips that step.",
 }
 
 

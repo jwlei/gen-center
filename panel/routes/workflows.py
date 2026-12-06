@@ -104,6 +104,11 @@ def workflows():
                 w["h3_director"] = False
             if server.video_media.most_pixels(model):
                 w["most_pixels"] = server.video_media.most_pixels(model)
+    elif pipeline == "music":
+        # What it can make from a source, by the model it runs (pipelines/music/edits.py).
+        from pipelines.music import edits
+        for w in found:
+            w["edits"] = edits.possible_in(paths_by_name.get(w["name"]))
     elif pipeline == "shorts":
         paths = {w["name"]: w.get("path") for w in server.saved_workflows()}
         for w in found:

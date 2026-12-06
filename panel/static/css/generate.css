@@ -110,3 +110,11 @@ button.armed, dialog.viewer .viewer-actions > button.armed, .image-set-actions b
   .panel-icon:disabled { opacity: .45; cursor: default; }
   .status-toggles { display: none; }
 }
+/* Music's lyrics: room for a verse and a chorus. */
+#formMusic .music-lyrics { min-height: 180px; font-family: inherit; }
+/* Music's source (music.js): the link or the file uploaded, with Upload beside it; the part's two times. */
+.music-source-line { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.music-source-line[hidden] { display: none; }
+.music-source-line input { flex: 1 1 0; min-width: 0; margin: 0; }
+.music-source-line .hint { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; margin: 0; }
+#formMusic .option-row > .music-time { width: 6em; margin: 0; }

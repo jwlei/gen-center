@@ -188,6 +188,11 @@ class Job:
             ("image", re.compile(r"Image (\d+)/(\d+) \u00b7 (.+)")),
             ("retry", re.compile(r"(?:Rejected: |\u274c )(.*) \(attempt (\d+)/(\d+)\)")),
         ],
+        "music": [
+            ("run_id", re.compile(r"Run folder: (music_\w+)")),
+            ("stage", re.compile(r"\u25b6 Stage (\d+)/(\d+): (.+)")),
+            ("song", re.compile(r"Song (\d+)/(\d+) \u00b7 (.+)")),
+        ],
     }
 
     # What it is doing right now, in a word or two, for the line under the progress bars.
@@ -196,7 +201,7 @@ class Job:
         "Plan": "Planning", "Prompts": "Generating prompts", "Clips": "Rendering clips", "Images": "Rendering images",
         "Topic & script": "Writing script", "Voice": "Voicing", "Stock footage": "Fetching stock footage",
         "Avatar clips": "Rendering avatar clips", "Rendering scenes": "Composing scenes", "Stitching": "Stitching",
-        "Upload": "Uploading",
+        "Upload": "Uploading", "Lyrics": "Writing lyrics", "Songs": "Making songs",
     }
     ACTIONS = [
         (re.compile(r"Starting the local (?:OpenH3-IR )?model"), "Starting local model"),
@@ -210,6 +215,7 @@ class Job:
         (re.compile(r"Rendering the whole H3 Multishot take"), "Rendering take"),
         (re.compile(r"Clip \d+/\d+ ·|OpenH3-IR prompt:"), "Rendering clip"),
         (re.compile(r"Image \d+/\d+ ·"), "Rendering image"),
+        (re.compile(r"Song \d+/\d+ ·"), "Making song"),
         (re.compile(r"Rejected: |❌ .*\(attempt \d+/\d+\)"), "Retrying"),
         (re.compile(r"Preparing clip \d+/\d+"), "Preparing clips"),
         (re.compile(r"Processing Scene \d+"), "Composing scenes"),
@@ -311,6 +317,10 @@ class Job:
             elif kind == "image":
                 p["detail"] = f"Image {m.group(1)} of {m.group(2)}: {m.group(3)}"
                 self.eta.image(int(m.group(1)), int(m.group(2)))
+                self._expect()
+            elif kind == "song":
+                p["detail"] = f"Song {m.group(1)} of {m.group(2)}: {m.group(3)}"
+                self.eta.song(int(m.group(1)), int(m.group(2)))
                 self._expect()
             elif kind == "retry":
                 self.eta.clip_retry(int(m.group(2)), int(m.group(3)), m.group(1))

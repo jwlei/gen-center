@@ -313,8 +313,12 @@ async function startJob(url, later = false, top = false) {
   }
   poll();
 }
+// Each side keeps its form as you left it (per browser).
+function saveSideForm() {
+  ({ video: saveVideoForm, image: saveImageForm, music: saveMusicForm }[pipeline] || saveForm)();
+}
 $('go').addEventListener('click', () => {
-  if (pipeline === 'video') saveVideoForm(); else if (pipeline === 'image') saveImageForm(); else saveForm();
+  saveSideForm();
   startJob(`/generate/${pipeline}`);
 });
 $('goStick').addEventListener('click', () => $('go').click());
@@ -322,12 +326,12 @@ $('goStickLater').addEventListener('click', () => $('goLater').click());
 $('goStickTop').addEventListener('click', () => $('goTop').click());
 // Into the queue, waiting at its end until you start it there.
 $('goLater').addEventListener('click', () => {
-  if (pipeline === 'video') saveVideoForm(); else if (pipeline === 'image') saveImageForm(); else saveForm();
+  saveSideForm();
   startJob(`/generate/${pipeline}`, true);
 });
 // Into the queue ahead of everything already waiting there.
 $('goTop').addEventListener('click', () => {
-  if (pipeline === 'video') saveVideoForm(); else if (pipeline === 'image') saveImageForm(); else saveForm();
+  saveSideForm();
   startJob(`/generate/${pipeline}`, false, true);
 });
 
@@ -420,8 +424,9 @@ document.addEventListener('input', e => {
   if (side) keepPrompt(side);
 });
 function clearPrompt(side) {
-  const field = $(PROMPT_FIELDS[side]);
-  if (!field.value) return;
+  // Music has no prompt of this kind: its style and lyrics stay as they are (music.js).
+  const field = PROMPT_FIELDS[side] && $(PROMPT_FIELDS[side]);
+  if (!field || !field.value) return;
   field.value = '';
   field.dispatchEvent(new Event('input', { bubbles: true }));
   if (side !== 'shorts') syncPromptWriter(side);
@@ -452,22 +457,23 @@ function setPipeline(side, remember = true, preservePrompt = false) {
     if (!preservePrompt) for (const section of document.querySelectorAll('details.section')) section.open = false;
   }
   pipeline = side;
-  if (side !== 'shorts') madeSide = side;
+  if (side === 'video' || side === 'image') madeSide = side;
   syncPreviewRun();
   document.body.classList.toggle('on-shorts', side === 'shorts');
   document.body.classList.toggle('on-video', side === 'video');
   document.body.classList.toggle('on-image', side === 'image');
-  for (const [id, own] of [['switchShorts', 'shorts'], ['switchVideo', 'video'], ['switchImage', 'image']]) {
+  document.body.classList.toggle('on-music', side === 'music');
+  for (const [id, own] of [['switchShorts', 'shorts'], ['switchVideo', 'video'], ['switchImage', 'image'], ['switchMusic', 'music']]) {
     $(id).classList.toggle('active', side === own);
     $(id).setAttribute('aria-selected', side === own);
   }
   $('formNote').hidden = true;
   $(SIDE_FORMS[side]).appendChild($('formActions'));
   document.querySelector(`[data-workflow-actions="${side}"]`).appendChild($('keepSectionsOpen'));
-  // Not offered on Image: its sections fold as they do by default (accordions.js keepsOpen).
-  $('keepSectionsOpen').hidden = side === 'image';
-  // One Preview run, in the Other settings of whichever form is showing.
-  if (side !== 'shorts') $(side === 'image' ? 'imageReviewBox' : 'videoReviewBox').after($('previewRunLabel'));
+  // Not offered on Image or Music: their sections fold as they do by default (accordions.js keepsOpen).
+  $('keepSectionsOpen').hidden = side === 'image' || side === 'music';
+  // One Preview run, in the Other settings of Video's or Image's form.
+  if (side === 'video' || side === 'image') $(side === 'image' ? 'imageReviewBox' : 'videoReviewBox').after($('previewRunLabel'));
   // Shorts' films by its tab; the others' films are the made ones, whichever side Generate is on.
   folder = side === 'shorts' ? 'output' : 'video';
   $('tabOutput').classList.add('active');
@@ -478,9 +484,10 @@ function setPipeline(side, remember = true, preservePrompt = false) {
     if (window.history && history.replaceState) history.replaceState(null, '', `/${side}`);
   }
   redrawFiltered();
+  if (side === 'music') showMusic();
   refreshPlan();
 }
-for (const id of ['switchShorts', 'switchVideo', 'switchImage']) $(id).addEventListener('click', () => {
+for (const id of ['switchShorts', 'switchVideo', 'switchImage', 'switchMusic']) $(id).addEventListener('click', () => {
   const was = pipeline, side = $(id).dataset.pipeline;
   setPipeline(side);
   if (was !== side) carryImages(was, side);

@@ -52,7 +52,7 @@ class UpscaleExportTest(unittest.TestCase):
             api = build()
             ui = ux.to_ui(api, INFO, note)
             self.assertEqual(ui["nodes"][-1]["type"], "Note", name)
-            back = saved_workflows.to_api(ui, INFO, images=True)
+            back = saved_workflows.to_api(ui, INFO, makes="image")
             ids = {node_id: str(number) for number, node_id in enumerate(api, 1)}
             for node_id, node in api.items():
                 if node["class_type"] == "SaveImage":

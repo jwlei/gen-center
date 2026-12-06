@@ -5,6 +5,9 @@ Variety says how far they stray: slight (one shoot, small changes), mixed (the s
 time) or wide (clearly different ideas). The chips say what changes and what stays: each is left to the writer, or
 set to vary, or to keep. The Generate form sends them as variety and chip_<name>; the pipelines get them as
 --variety, --vary and --keep, and the writer one paragraph saying so.
+
+Music has chips of its own (MUSIC_CHIPS): how the songs of a run differ when an LLM writes them. Slight is takes of one
+song, written once; otherwise each song is written in turn, told the ones before it (music_rule).
 """
 VARIETIES = ("slight", "mixed", "wide")
 DEFAULT = "mixed"
@@ -72,20 +75,21 @@ def chip_hints():
 VARY, KEEP = "vary", "keep"
 
 
-def flags_from_form(form):
-    """(the pipeline's flags, None) or (None, the problem) from the form's variety and chip_<name> fields."""
-    variety = form.get("variety") or DEFAULT
+def flags_from_form(form, chips=CHIPS, default=DEFAULT):
+    """(the pipeline's flags, None) or (None, the problem) from the form's variety and chip_<name> fields. chips: the
+    side's own (CHIPS, MUSIC_CHIPS)."""
+    variety = form.get("variety") or default
     if variety not in VARIETIES:
         return None, "Unknown variety."
     vary, keep = [], []
-    for name in NAMES:
+    for name, words in chips:
         choice = form.get(f"chip_{name}") or ""
         if choice == VARY:
             vary.append(name)
         elif choice == KEEP:
             keep.append(name)
         elif choice:
-            return None, f"Unknown choice for {WORDS[name]}."
+            return None, f"Unknown choice for {words}."
     flags = ["--variety", variety]
     if vary:
         flags += ["--vary", ",".join(vary)]
@@ -94,17 +98,18 @@ def flags_from_form(form):
     return flags, None
 
 
-def parse_names(text):
+def parse_names(text, chips=CHIPS):
     """The chips in --vary or --keep, checked: 'pose,lighting' as ['pose', 'lighting']."""
+    known = [name for name, _ in chips]
     names = [name.strip() for name in (text or "").split(",") if name.strip()]
-    unknown = [name for name in names if name not in NAMES]
+    unknown = [name for name in names if name not in known]
     if unknown:
-        raise ValueError(f"Unknown: {', '.join(unknown)}. Choose from {', '.join(NAMES)}.")
+        raise ValueError(f"Unknown: {', '.join(unknown)}. Choose from {', '.join(known)}.")
     return names
 
 
-def _listed(names):
-    words = [WORDS[name] for name in names]
+def _listed(names, said=None):
+    words = [(said or WORDS)[name] for name in names]
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
@@ -165,3 +170,87 @@ def film_rule(variety=DEFAULT, vary=(), keep=()):
     return f"""
 
     How much the clips differ: {rule}{' ' + chips if chips else ''}"""
+
+
+# --- Music: how the songs of a run differ, when an LLM writes them (pipelines/music/main.py) ---
+# Takes of one song, as a run made before Variety: written once, so a run of three costs one reply.
+MUSIC_DEFAULT = "slight"
+MUSIC_CHIPS = (
+    ("subject", "subject"),
+    ("lyrics", "lyrics"),
+    ("genre", "genre"),
+    ("mood", "mood"),
+    ("voice", "voice"),
+    ("tempo", "tempo"),
+    ("instruments", "instruments"),
+    ("sound", "sound and era"),
+)
+MUSIC_WORDS = dict(MUSIC_CHIPS)
+MUSIC_GROUPS = (("Words", ("subject", "lyrics")), ("Sound", ("genre", "mood", "voice", "tempo", "instruments", "sound")))
+MUSIC_LEVELS = (
+    ("Slight", "takes of one song: written once, each sung on its own seed. A chip set to vary still changes a little "
+               "from one song to the next."),
+    ("Mixed", "the same idea, each its own song: new words each time, the sound kept close."),
+    ("Wide", "clearly different songs on the idea, each with its own words and sound."),
+)
+MUSIC_EFFECTS = {
+    "subject": "what the song is about: its story, people and places.",
+    "lyrics": "the words sung. Kept: every song sings the first one's lyrics, so only the music changes. Lyrics you "
+              "typed are always kept.",
+    "genre": "the kind of music: pop, folk, rock.",
+    "mood": "how it feels: upbeat, melancholic, dreamy.",
+    "voice": "who sings: female or male, and the timbre.",
+    "tempo": "how fast, in BPM.",
+    "instruments": "the instruments that carry it.",
+    "sound": "the era and production: 1980s, lo-fi, live band.",
+}
+
+
+def music_chip_groups():
+    """Music's chips as the page groups them: (heading, ((name, what its chip says), ...))."""
+    return tuple((heading, tuple((name, "sound" if name == "sound" else MUSIC_WORDS[name]) for name in names))
+                 for heading, names in MUSIC_GROUPS)
+
+
+def music_chip_hints():
+    """(what its chip says, what it changes) for each of Music's chips, in order."""
+    return tuple((label, MUSIC_EFFECTS[name]) for _, chips in music_chip_groups() for name, label in chips)
+
+
+def songs_differ(count, variety=MUSIC_DEFAULT, vary=()):
+    """Whether a run's songs are each written on their own, rather than once for them all as takes."""
+    return count > 1 and (variety != "slight" or bool(vary))
+
+
+def _first_line(lyrics):
+    return next((line.strip() for line in (lyrics or "").splitlines() if line.strip() and not line.strip().startswith("[")), "")
+
+
+def music_rule(position, count, variety=MUSIC_DEFAULT, vary=(), keep=(), earlier=()):
+    """
+    What the writer is told for song {position} of {count}: the songs written before it (earlier: their title, style
+    and lyrics) and how this one differs from them. Nothing for the first.
+    """
+    if position < 2 or not earlier:
+        return ""
+    if variety == "slight":
+        change = f"only the {_listed(vary, MUSIC_WORDS)}, a little" if vary else "only small things"
+        rule = f"keep it close to them, the same subject, words and sound, changing {change}."
+    elif variety == "wide":
+        rule = ("make it clearly different from every one of them: its own take on the idea, with its own words and "
+                "sound, so that no two sound like the same song. Stay on the idea.")
+    else:
+        rule = ("keep the idea and the sound close to them, and give it words of its own: a new song on the same idea, "
+                "not the same lyrics again.")
+    chips = []
+    kept = [name for name in keep if name != "lyrics"]
+    if kept:
+        chips.append(f"Keep the {_listed(kept, MUSIC_WORDS)} the same as in the songs before, in the same words.")
+    if vary and variety != "slight":
+        chips.append(f"Make the {_listed(vary, MUSIC_WORDS)} differ from each of them.")
+    before = "\n".join(f'- "{song["title"]}": {song["style"]}. It starts: "{_first_line(song["lyrics"])}"' for song in earlier)
+    return f"""
+
+This is song {position} of {count} in one run, written after these:
+{before}
+How it differs from them: {rule}{' ' + ' '.join(chips) if chips else ''} Give it a title of its own."""

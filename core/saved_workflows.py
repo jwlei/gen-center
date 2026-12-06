@@ -42,6 +42,8 @@ COMBINE_DEFAULTS = {"loop_count": 0, "filename_prefix": "pipeline", "format": "v
                     "crf": 19, "save_metadata": False, "trim_to_audio": False, "pingpong": False, "save_output": False}
 # Saved as the Image side's: ComfyUI's own image templates are named this way, and its image-to-video ones video_.
 IMAGE_PREFIX = "image_"
+# Saved as the Music side's, as ComfyUI's audio templates are named audio_: a workflow that saves audio is Music's too.
+MUSIC_PREFIX = "music_"
 # ComfyUI's workflows in this folder are the panel's upscales, to open in ComfyUI (pipelines/image/upscale_export.py):
 # no model or prompt, so not Generate's.
 UPSCALE_FOLDER = "upscale/"
@@ -61,6 +63,15 @@ FORMAT_SUFFIX = re.compile(r"(?:[_.-](?:scaled|fp8|fp16|bf16|fp32|int8|convrot|e
 SYSTEM_PROMPT = re.compile(r"system", re.I)
 # What saves a video, so a workflow that saves images and none of these is for the Image side, whatever its name.
 VIDEO_SAVES = ("SaveVideo", "VHS_VideoCombine", "CreateVideo", "SaveWEBM", "SaveAnimatedWEBP", "SaveAnimatedPNG")
+# What saves a song, so a workflow that saves one and no video or image is for the Music side. They write to ComfyUI's
+# output folder, and keep the format chosen there (FLAC, MP3, Opus): the pipeline downloads the file and deletes it there.
+AUDIO_SAVES = ("SaveAudio", "SaveAudioMP3", "SaveAudioOpus", "SaveAudioAdvanced")
+AUDIO_PREVIEW = "PreviewAudio"
+# A song's words: the input a music model takes them in (YuE2's and ACE-Step's), and those its style can be in.
+LYRICS_INPUT = "lyrics"
+STYLE_INPUTS = ("style", "tags", "prompt", "caption")
+# How long a song may be: YuE2's limit (max_duration), else a latent's length (ACE-Step's EmptyAceStepLatentAudio).
+SONG_LENGTH_INPUTS = ("max_duration", "seconds", "duration")
 # The image models whose prompts or limits are their own (pipelines/image/models.py), by the node that says which it is,
 # or else by the type its text encoder is loaded as.
 # (core/models/: each image model's node, encoder and make_or_edit_node.)
@@ -86,7 +97,7 @@ def _input_spec(spec):
     return {**inputs.get("required", {}), **inputs.get("optional", {})}
 
 
-def _options(config):
+def dropdown_choices(config):
     """A dropdown's choices, or None if the input isn't one, or takes files the pipeline fills in."""
     extra = config[1] if len(config) > 1 and isinstance(config[1], dict) else {}
     if any(key in extra for key in ("image_upload", "audio_upload", "video_upload")):
@@ -481,7 +492,7 @@ def _check_installed(api, info):
         spec = _input_spec(info[node["class_type"]])
         for name, config in spec.items():
             value = node["inputs"].get(name)
-            options = _options(config)
+            options = dropdown_choices(config)
             if options and value is not None and not isinstance(value, list) and value not in options:
                 installed = _installed_as(value, options)
                 if not installed:
@@ -504,11 +515,17 @@ def _set_combo_index(inputs, node):
         inputs["index"] = options.index(inputs["choice"])
 
 
-def to_api(ui, info, images=False, enhance=False):
+# What a workflow makes, as to_api is told: each keeps its output its own way.
+MAKES = ("video", "image", "audio")
+
+
+def to_api(ui, info, makes="video", enhance=False):
     """
-    The saved workflow as ComfyUI's API takes it. images: it makes images rather than a video. enhance: its own
-    prompt enhancer, if it has one, is on. Raises Unusable.
+    The saved workflow as ComfyUI's API takes it. makes: "video", "image" or "audio", what the pipeline picks up.
+    enhance: its own prompt enhancer, if it has one, is on. Raises Unusable.
     """
+    if makes not in MAKES:
+        raise ValueError(f"makes is one of {MAKES}, not {makes!r}")
     ui = _without_subgraphs(_with_hidden_links(ui))
     graph = _Graph(ui, info)
     api = {}
@@ -523,13 +540,19 @@ def to_api(ui, info, images=False, enhance=False):
         if kind == CUSTOM_COMBO:
             _set_combo_index(api[str(node["id"])]["inputs"], node)
 
-    if images:
+    if makes == "image":
         saves = _save_images_to_temp(api, info)
         if not saves:
             raise Unusable("It doesn't save an image the pipeline can pick up: it needs a Save Image node.")
         _settle_switches(api, enhance)
         _skip_text_previews(api)
         _skip_image_scalers(api)
+    elif makes == "audio":
+        saves = [node_id for node_id, node in api.items() if node["class_type"] in AUDIO_SAVES] or [
+            node_id for node_id, node in api.items() if node["class_type"] == AUDIO_PREVIEW]
+        if not saves:
+            raise Unusable("It doesn't save a song the pipeline can pick up: it needs a Save Audio node.")
+        _settle_switches(api, refine=False)
     else:
         _keep_out_of_output_folder(api, info)
         saves = [node_id for node_id, node in api.items() if "save_output" in node["inputs"]]
@@ -549,9 +572,10 @@ def to_api(ui, info, images=False, enhance=False):
 TAG = re.compile(r"(?<![\w])gc:([a-z_]+)(?:[ _]?(\d+))?(?:\.([A-Za-z_][\w.]*))?", re.I)
 # Each tag, and the kinds of value its input holds.
 TAGS = {"prompt": (str,), "negative": (str,), "image": (str,), "audio": (str,), "width": (int,), "height": (int,),
-        "seconds": (int, float), "frames": (int,), "fps": (int, float), "text_to_video": (bool,), "keep": ()}
+        "seconds": (int, float), "frames": (int,), "fps": (int, float), "text_to_video": (bool,), "lyrics": (str,), "keep": ()}
 # The input a loader's file is in, where it has other inputs too.
-TAG_INPUTS = {"image": ("image",), "audio": ("audio",), "prompt": PROMPT_INPUTS, "negative": ("text", "negative_prompt")}
+TAG_INPUTS = {"image": ("image",), "audio": ("audio",), "prompt": PROMPT_INPUTS, "negative": ("text", "negative_prompt"),
+              "lyrics": (LYRICS_INPUT, *PROMPT_INPUTS)}
 
 
 def tag_help():
@@ -878,6 +902,62 @@ def _guessed_image_fields(api, info, tagged):
     return fields
 
 
+def find_music_fields(api):
+    """
+    Which inputs the pipeline fills in a workflow that makes a song: its style as prompt, its lyrics, and seconds, how
+    long it may be. By its tags, else on the node that takes lyrics. Raises Unusable.
+    """
+    tagged = tags(api)
+    fields = _guessed_music_fields(api, tagged)
+    return _with_tags(fields, tagged)
+
+
+def _text_source(api, node_id, name):
+    """Where the text an input reads is typed: the input itself, or the text node it's plugged into. None if neither."""
+    value = api[node_id]["inputs"].get(name)
+    if isinstance(value, str):
+        return [node_id, name]
+    if isinstance(value, list) and value and value[0] in api:
+        source = api[value[0]]["inputs"]
+        typed = [input_name for input_name in (*PROMPT_INPUTS, "string") if isinstance(source.get(input_name), str)]
+        if len(typed) == 1 or (typed and len(source) == 1):
+            return [value[0], typed[0]]
+    return None
+
+
+def _guessed_music_fields(api, tagged):
+    singers = [node_id for node_id, node in api.items() if LYRICS_INPUT in node["inputs"]]
+    if not singers and "lyrics" in tagged:
+        # Lyrics tagged where they're typed: the node they go into is the one that sings, its style beside them.
+        singers = [node_id for node_id, node in api.items()
+                   if any(isinstance(value, list) and value[:1] == [tagged["lyrics"][0]] for value in node["inputs"].values())]
+    if "lyrics" not in tagged and not singers:
+        raise Unusable("Couldn't find where its lyrics go: no node takes lyrics. In ComfyUI, add gc:lyrics to the title "
+                       "of the node they're typed in.")
+    # YuE2's planner (YuE2GenerateABC) takes them too, from the same text: the node that makes the music is the one
+    # with a length to set, and the planner reads whatever text that one does.
+    singer = next((node_id for node_id in singers if any(
+        isinstance(api[node_id]["inputs"].get(name), (int, float)) for name in SONG_LENGTH_INPUTS)), singers[0] if singers else None)
+    fields = {}
+    if singer is not None:
+        style = next((name for name in STYLE_INPUTS if name in api[singer]["inputs"]), None)
+        fields["prompt"] = tagged.get("prompt") or (_text_source(api, singer, style) if style else None)
+        fields["lyrics"] = tagged.get("lyrics") or (_text_source(api, singer, LYRICS_INPUT) if LYRICS_INPUT in api[singer]["inputs"] else None)
+    else:
+        fields["prompt"], fields["lyrics"] = tagged.get("prompt"), tagged.get("lyrics")
+    if not fields["prompt"]:
+        raise Unusable("Couldn't find where its style goes. In ComfyUI, add gc:prompt to the title of the node it's typed in.")
+    if not fields["lyrics"]:
+        raise Unusable("Couldn't find where its lyrics are typed. In ComfyUI, add gc:lyrics to the title of that node.")
+    # Its length: where it's a number to set, and not one plugged in (YuE2's latent takes the length the music node made).
+    length = next(([node_id, name] for node_id in ([singer] if singer else []) + list(api)
+                   for name in SONG_LENGTH_INPUTS
+                   if isinstance(api[node_id]["inputs"].get(name), (int, float)) and not isinstance(api[node_id]["inputs"].get(name), bool)), None)
+    if length:
+        fields["seconds"] = length
+    return fields
+
+
 # Models that edit an image: image 1 is what they edit, so it's always needed, and the rest are optional.
 EDIT_MODELS = ("qwen_image_21_edit",)
 
@@ -920,11 +1000,22 @@ def image_model(api):
     return None
 
 
+def _ui_kinds(ui):
+    """The kinds of node a saved workflow has, subgraphs and all."""
+    kinds = {node["type"] for node in ui.get("nodes", [])}
+    return kinds | {node["type"] for subgraph in ui.get("definitions", {}).get("subgraphs", []) for node in subgraph.get("nodes", [])}
+
+
 def makes_images(ui):
     """Whether a saved workflow saves images and no video, subgraphs and all."""
-    kinds = {node["type"] for node in ui.get("nodes", [])}
-    kinds |= {node["type"] for subgraph in ui.get("definitions", {}).get("subgraphs", []) for node in subgraph.get("nodes", [])}
+    kinds = _ui_kinds(ui)
     return bool(kinds & {*IMAGE_SAVES, PREVIEW}) and not kinds & set(VIDEO_SAVES)
+
+
+def makes_audio(ui):
+    """Whether a saved workflow saves a song and no video or image, subgraphs and all."""
+    kinds = _ui_kinds(ui)
+    return bool(kinds & {*AUDIO_SAVES, AUDIO_PREVIEW}) and not kinds & {*VIDEO_SAVES, *IMAGE_SAVES, PREVIEW}
 
 
 def frames_for(seconds, fps):
@@ -956,7 +1047,7 @@ def display_label(name):
     """A workflow name for the panel, without its categorization prefix."""
     label = _label(name)
     parts = re.split(r"([\\/])", label)
-    parts[-1] = re.sub(r"^(image|video|shorts?)_(?=.+)", "", parts[-1], flags=re.I)
+    parts[-1] = re.sub(r"^(image|video|music|shorts?)_(?=.+)", "", parts[-1], flags=re.I)
     return "".join(parts)
 
 
@@ -964,19 +1055,27 @@ def is_for_shorts(name):
     return _label(name).endswith(SHORTS_SUFFIX)
 
 
+def _file_part(name):
+    return _label(name).replace("\\", "/").rsplit("/", 1)[-1]
+
+
 def is_for_image(name):
-    return not is_for_shorts(name) and _label(name).replace("\\", "/").rsplit("/", 1)[-1].startswith(IMAGE_PREFIX)
+    return not is_for_shorts(name) and _file_part(name).startswith(IMAGE_PREFIX)
+
+
+def is_for_music(name):
+    return not is_for_shorts(name) and _file_part(name).lower().startswith(MUSIC_PREFIX)
 
 
 def shorthand(workflow, default):
     """
-    A workflow's short name, for file names and the gallery: its name without the image_, video_ or shorts_ in front
+    A workflow's short name, for file names and the gallery: its name without the image_, video_, music_ or shorts_ in front
     or the _shorts marker behind. default for the built-in one.
     """
     if not workflow:
         return default
     stem = os.path.splitext(os.path.basename(str(workflow)))[0]
-    stem = re.sub(r"^(image|video|shorts?)_", "", stem, flags=re.I)
+    stem = re.sub(r"^(image|video|music|shorts?)_", "", stem, flags=re.I)
     stem = re.sub(re.escape(SHORTS_SUFFIX) + "$", "", stem, flags=re.I)
     return re.sub(r"[^\w-]+", "_", stem).strip("_") or default
 
@@ -1031,9 +1130,11 @@ def unique_name(folder, name, extension="", taken=()):
 
 
 def pipeline_of(name, ui=None):
-    """Which side a workflow is for: by its name, or for one saved without image_ in it, by what it saves."""
+    """Which side a workflow is for: by its name, or for one saved without image_ or music_ in it, by what it saves."""
     if is_for_shorts(name):
         return "shorts"
+    if is_for_music(name) or (ui is not None and makes_audio(ui)):
+        return "music"
     return "image" if is_for_image(name) or (ui is not None and makes_images(ui)) else "video"
 
 

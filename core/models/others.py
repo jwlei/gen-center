@@ -40,4 +40,5 @@ FAMILIES = {
     # Sound
     "ace": Family("ACE-Step", "audio", ("ace",), ("ace step", "acestep")),
     "stable_audio": Family("Stable Audio", "audio", ("stable_audio",), ("stable audio",)),
+    "yue2": Family("YuE2", "audio", (), ("yue2", "yue")),
 }

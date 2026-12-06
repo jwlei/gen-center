@@ -58,6 +58,9 @@ select[data-chip] { display: none; }
 .prompt-label-row > .i2p-box.hidden { display: none; }
 /* Visual's wand, by Prompt where its (i) was, in the (i)'s box: grey, in the side's colour once anything is picked. */
 .visual-box { display: inline-flex; }
+/* In a heading lined up by its text (Music's Style, by its (i)), the wand is centred on the word as on the Prompt line:
+   lined up by the baseline, an icon sits on it and rides high. */
+.field-heading > .visual-box { align-self: center; }
 /* On the Prompt line, the wand and the word centred on each other: an icon has no text to line up by its baseline. */
 .prompt-label-row .field-heading { align-items: center; }
 .visual-wand { color: var(--muted); }
@@ -238,7 +241,9 @@ details summary { cursor: pointer; font-size: .95rem; font-weight: 600; }
 /* Each side only shows what applies to it. */
 body.on-video .only-shorts, body.on-shorts .only-video,
 body.on-image .only-shorts, body.on-image .only-video, body.on-image .not-image,
-body.on-shorts .only-image, body.on-video .only-image { display: none !important; }
+body.on-shorts .only-image, body.on-video .only-image,
+body.on-music .only-shorts, body.on-music .only-video, body.on-music .only-image, body.on-music .not-shorts,
+body:not(.on-music) .only-music { display: none !important; }
 .switch { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; }
 .switch button {
   width: auto; display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; padding: 4px 12px; font-size: .78rem;
@@ -249,7 +254,7 @@ body.on-shorts .only-image, body.on-video .only-image { display: none !important
    green). --side is the side's colour; --page-accent, for what sits above every page (the side switch, the key,
    the loading bar), is the side's while you are in Generate and violet elsewhere. */
 /* The colours, once: each side's, and the theme's own colour (violet in Standard) that the rest shares. Everything else reads these. */
-:root { --c-shorts: #ff0033; --c-video: #4c8dff; --c-image: #2fbf71; --shared: var(--accent); }
+:root { --c-shorts: #ff0033; --c-video: #4c8dff; --c-image: #2fbf71; --c-music: #ff8a3d; --shared: var(--accent); }
 /* The room every page leaves under the header and over the footer, on a phone: Generate's box, Status and Output. */
 :root { --page-gap: 8px; }
 /* Held down, a stepper keeps stepping (shared.js): no text selection or callout on a long press. */
@@ -260,6 +265,7 @@ body { --accent: var(--shared); --page-accent: var(--shared); }
 body.on-shorts { --side: var(--c-shorts); }
 body.on-video { --side: var(--c-video); }
 body.on-image { --side: var(--c-image); }
+body.on-music { --side: var(--c-music); }
 body.in-generate { --page-accent: var(--side); }
 #optionsCard, #goBar, .jump a[data-page="generate"] { --accent: var(--side); }
 /* Any comparison on (LoRA, model files, workflow or LLM): Generate in the theme's own colour, not the side's, so it isn't mistaken for a usual set. */
@@ -282,6 +288,9 @@ body[data-viewing="shorts"] { --item: var(--c-shorts); }
 /* Output on Shorts is Shorts': red, as the preview of a Short is. */
 body.on-shorts #videosCard, body.on-shorts .jump a#jumpResults { --accent: var(--c-shorts); }
 body.on-shorts[data-page="output"] { --page-accent: var(--c-shorts); }
+/* And on Music, Music's: orange. */
+body.on-music #videosCard, body.on-music .jump a#jumpResults { --accent: var(--c-music); }
+body.on-music[data-page="output"] { --page-accent: var(--c-music); }
 .pipeline-form textarea { min-height: 84px; resize: vertical; }
 .prompt-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 6px; }
 .prompt-label-row label { margin: 0; }

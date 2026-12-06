@@ -254,6 +254,8 @@ function applyStatus(data, askedAt, editAtRequest, upscaleAtRequest) {
   lastStatus = data;
   // The Visual wizard's preview follows its job (visual-wizard.js).
   if (typeof syncVisualTry === 'function') safely(() => syncVisualTry(data));
+  // Music's songs, listed again as its job makes them (music.js).
+  if (typeof syncMusicStatus === 'function') safely(() => syncMusicStatus(data));
   const facts = (workItem && workItem.facts) || {};
   showWork(running ? workHeading(queue.current, data.pipeline)
     : nextUp ? workHeading(ready[0], ready[0].pipeline) : '');
@@ -262,7 +264,7 @@ function applyStatus(data, askedAt, editAtRequest, upscaleAtRequest) {
   $('currentWorkflow').textContent = facts.workflow || '';
   $('currentResolution').textContent = facts.resolution || '';
   // A job on the other side still has the GPU, so the switch says so.
-  for (const [id, side] of [['switchShorts', 'shorts'], ['switchVideo', 'video'], ['switchImage', 'image']]) {
+  for (const [id, side] of [['switchShorts', 'shorts'], ['switchVideo', 'video'], ['switchImage', 'image'], ['switchMusic', 'music']]) {
     $(id).querySelector('.dot').classList.toggle('hidden', !(running && data.pipeline === side && side !== pipeline));
   }
   if (data.stopped_runs.length !== stoppedCount) { stoppedCount = data.stopped_runs.length; refreshPlan(); }

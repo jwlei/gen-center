@@ -1,4 +1,7 @@
 // Classic scripts share form bindings; startup.js initializes the panel after all topics load.
+// The sides with presets. Music has none yet (docs/music.md): its form has no preset picker, so nothing here may
+// reach for one there.
+const PRESET_SIDES = ['shorts', 'video', 'image'];
 function presetValues(side) {
   const values = {};
   for (const el of $(SIDE_FORMS[side]).elements) {
@@ -70,6 +73,7 @@ const allPresets = side => [...(presets[side] || []), ...workflowPresets(side).f
 const findPreset = (side, name) => allPresets(side).find(p => p.name === name);
 // A workflow's default, then the size pinned for its family and mode, unless the default saved for it sets a size.
 function applyWorkflowDefault(side) {
+  if (!PRESET_SIDES.includes(side)) return;
   const preset = workflowDefault(side, currentWorkflow(side));
   if (preset) applyPresetValues(side, preset);
   if (!preset || preset.auto || !(SIZE_FIELDS[side] || []).some(field => field in preset.values)) applySizeDefault(side);
@@ -81,7 +85,7 @@ const presetWorkflowShown = {}, presetSizeShown = {};
 // every handler has followed the change. The same workflow in another mode: the size pinned for that mode.
 document.addEventListener('change', e => {
   if (!e.isTrusted || SETTINGS.workflow_switch === 'last' || !e.target || e.target.tagName !== 'SELECT' || String(e.target.name).startsWith('opt_')) return;
-  const side = Object.keys(SIDE_FORMS).find(side => $(SIDE_FORMS[side]).contains(e.target));
+  const side = PRESET_SIDES.find(side => $(SIDE_FORMS[side]).contains(e.target));
   if (!side || e.target === $(`${side}Preset`) || !(side in presetWorkflowShown)) return;
   const before = presetWorkflowShown[side], sizeBefore = presetSizeShown[side];
   queueMicrotask(() => {
@@ -203,7 +207,7 @@ function presetFeedback(side, message, error = false) {
 }
 const presetBusy = new Set(), presetPending = {};
 function capturePresetEditors() {
-  return Object.fromEntries(Object.keys(SIDE_FORMS).map(side => [side, {
+  return Object.fromEntries(PRESET_SIDES.map(side => [side, {
     pending: presetPending[side] ? { ...presetPending[side] } : null,
     name: $(`${side}PresetName`).value,
     nameHidden: $(`${side}PresetName`).hidden,
@@ -258,7 +262,7 @@ async function presetRequest(body) {
     const data = await response.json();
     if (response.ok === false || !data.ok || !data.presets) throw new Error(data.error || 'Could not save the preset.');
     presets = { ...presets, ...data.presets };
-    Object.keys(SIDE_FORMS).forEach(syncPresets);
+    PRESET_SIDES.forEach(syncPresets);
     if (epoch === workspaceEpoch) presetFeedback(side, body.delete ? 'Preset deleted.' : 'Preset saved.');
     return true;
   } catch (e) {
@@ -340,7 +344,7 @@ function wirePresetActions() {
       presetFeedback(side, `Tap delete again to remove "${name}".`);
     }
   });
-  for (const side of Object.keys(SIDE_FORMS)) {
+  for (const side of PRESET_SIDES) {
     $(`${side}PresetName`).addEventListener('keydown', e => {
       if (e.key === 'Enter') { e.preventDefault(); confirmPresetEdit(side); }
       if (e.key === 'Escape') { e.preventDefault(); closePresetEditor(side); }
@@ -456,7 +460,8 @@ document.addEventListener('click', e => {
 });
 let presetsLoaded = false;
 const defaultsDue = new Set(['shorts', 'video', 'image']);
-const WORKFLOW_PICKERS = { shorts: 'workflow', video: 'videoWorkflow', image: 'imageWorkflow' };
+// Every side's, Music's too (it has no presets, but the song wizard asks which workflow is chosen).
+const WORKFLOW_PICKERS = { shorts: 'workflow', video: 'videoWorkflow', image: 'imageWorkflow', music: 'musicWorkflow' };
 // A side's default preset, set once as the page opens: after its workflows are listed, so the one it names can be picked.
 function applyDefaultPreset(side) {
   if (!presetsLoaded || !defaultsDue.has(side) || !$(WORKFLOW_PICKERS[side]).dataset.key) return;
@@ -478,12 +483,12 @@ async function loadPresets() {
     if (response.ok === false || !data.presets) throw new Error(data.error || 'Invalid preset response.');
     presets = { ...presets, ...data.presets };
   } catch (e) {
-    for (const side of Object.keys(SIDE_FORMS)) presetFeedback(side, `Presets unavailable: ${e.message} Reload to retry.`, true);
+    for (const side of PRESET_SIDES) presetFeedback(side, `Presets unavailable: ${e.message} Reload to retry.`, true);
     return;
   }
   presetsLoaded = true;
-  Object.keys(SIDE_FORMS).forEach(syncPresets);
-  Object.keys(SIDE_FORMS).forEach(applyDefaultPreset);
+  PRESET_SIDES.forEach(syncPresets);
+  PRESET_SIDES.forEach(applyDefaultPreset);
 }
 function applyPreset(side, name, atStart = false) {
   const preset = findPreset(side, name);
@@ -514,7 +519,7 @@ function applyPresetValues(side, preset, atStart = false) {
 // Wired at start-up, once the forms and their names are all known.
 function wirePresets() {
   wirePresetActions();
-  for (const side of Object.keys(SIDE_FORMS)) {
+  for (const side of PRESET_SIDES) {
     $(`${side}Preset`).addEventListener('change', e => {
       closePresetEditor(side);
       if (!e.target.value) return;

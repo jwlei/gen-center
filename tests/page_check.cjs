@@ -451,11 +451,11 @@ assert(/<span id="runProgressRight"><\/span><\/div>\s*<div class="hint eta-detai
 // Shorts in YouTube red; the phone addresses are in the settings box, with copy buttons; no voice hint.
 assert(/body\.on-shorts \{ --side: var\(--c-shorts\); \}/.test(html));
 // The colours are written once, and everything else reads them.
-assert(/:root \{ --c-shorts: #ff0033; --c-video: #4c8dff; --c-image: #2fbf71; --shared: var\(--accent\); \}/.test(html), "each colour once; the shared one is the theme's own");
+assert(/:root \{ --c-shorts: #ff0033; --c-video: #4c8dff; --c-image: #2fbf71; --c-music: #ff8a3d; --shared: var\(--accent\); \}/.test(html), "each colour once; the shared one is the theme's own");
 {
-  assert.strictEqual((html.match(/#ff0033|#4c8dff|#2fbf71|#a07cff/g) || []).length, 5, "nowhere else in the page: the violet only as Standard's own colour and its swatch");
-  assert(!/#ff0033|#4c8dff|#2fbf71|#a07cff/.test(script), 'nor in its script');
-  assert.deepStrictEqual(valueOf('SIDE_COLOURS'), { shorts: 'var(--c-shorts)', video: 'var(--c-video)', image: 'var(--c-image)' }, "each side's colour by its variable");
+  assert.strictEqual((html.match(/#ff0033|#4c8dff|#2fbf71|#ff8a3d|#a07cff/g) || []).length, 6, "nowhere else in the page: the violet only as Standard's own colour and its swatch");
+  assert(!/#ff0033|#4c8dff|#2fbf71|#ff8a3d|#a07cff/.test(script), 'nor in its script');
+  assert.deepStrictEqual(valueOf('SIDE_COLOURS'), { shorts: 'var(--c-shorts)', video: 'var(--c-video)', image: 'var(--c-image)', music: 'var(--c-music)' }, "each side's colour by its variable");
 }
 assert(/#restartComfy\.pulse \{ border-color: var\(--warn\); color: var\(--warn\);/.test(html) && !/e6b800|230, 184, 0/.test(html), "Restart ComfyUI's pulse: the same yellow as Restart panel's");
 assert(script.includes("document.body.dataset.viewing = filmFolder === 'video' ? 'video' : 'shorts';") && script.includes("document.body.dataset.viewing = 'image';")
@@ -2011,7 +2011,8 @@ for (const side of ['image', 'video']) {
   assert(html.indexOf(`id="${side}VarietyBox"`) > html.indexOf(`id="${side}PromptWriting"`), `${side}: below the prompt, no longer in the LLM's box above it`);
   assert(script.includes(`$('${side}WriterExtras').classList.toggle('hidden', direct${side === 'image' ? ' && !comparingLlms' : ''});`), `${side}: hidden with Exact prompt, as the LLM's box is (but for an LLM comparison)`);
 }
-assert.strictEqual((html.match(/<select name="chip_[a-z]+" data-chip="/g) || []).length, 22, 'eleven chips on each side: no time of day or expression');
+assert.strictEqual((html.match(/<select name="chip_[a-z]+" data-chip="/g) || []).length, 30,
+  'eleven chips on Image and Video (no time of day or expression), eight on Music');
 assert(!html.includes('name="chip_time"') && !html.includes('name="chip_expression"'));
 // The most used first, in a group of their own, then the rest.
 {
@@ -3013,8 +3014,8 @@ assert(!html.includes('What to make'));
 assert(/<details class="section" id="formTopic" open>\s*<summary class="section-title">Setup</.test(html));
 assert(/<details class="section" id="videoGeneration" open>\s*<summary class="section-title">Setup</.test(html));
 assert(!/<div class="section-title">(Voice|Publish|How)/.test(html));
-// Generation starts open; changing sides still folds the old sections.
-assert((html.match(/<details class="section"[^>]* open/g) || []).length === 3 && !script.includes('localStorage.setItem(SECTIONS_KEY'));
+// Generation starts open, and Music's Setup and Song; changing sides still folds the old sections.
+assert((html.match(/<details class="section"[^>]* open/g) || []).length === 5 && !script.includes('localStorage.setItem(SECTIONS_KEY'));
 {
   const section = { open: true };
   const all = context.document.querySelectorAll;

@@ -2,7 +2,7 @@ const JUMPS = [...$('jump').querySelectorAll('a')];
 // A phone shows one section at a time, the one chosen in the footer. A desktop shows them all, with no footer.
 const PAGE_KEY = 'comfyui-auto-gen.page';
 // Retain generated inputs themselves so switching does not discard files or unsaved editor text.
-const DRAFT_NODES = ['imageBoxes', 'mediaBoxes', 'imageSources', 'shortsOptionsBox', 'videoOptionsBox', 'imageOptionsBox',
+const DRAFT_NODES = ['imageBoxes', 'mediaBoxes', 'imageSources', 'shortsOptionsBox', 'videoOptionsBox', 'imageOptionsBox', 'musicOptionsBox',
   'shortsNegativeSlot', 'videoNegativeSlot', 'imageNegativeSlot', 'shotsBody', 'promptEditorPages'];
 const EDITOR_VISIBILITY = ['promptEditorText', 'promptEditorPages', 'promptEditorTurn', 'promptEditorSave',
   'promptEditorClear', 'promptEditorEnhance', 'promptEditorReset'];
@@ -67,12 +67,12 @@ function showPage(page, dir) {
 }
 // Each side's colour, for the menu's dots.
 // The sides' colours as the stylesheet has them (:root), for the menus' dots and the running job's colour.
-const SIDE_COLOURS = { shorts: 'var(--c-shorts)', video: 'var(--c-video)', image: 'var(--c-image)' };
+const SIDE_COLOURS = { shorts: 'var(--c-shorts)', video: 'var(--c-video)', image: 'var(--c-image)', music: 'var(--c-music)' };
 // Tapped again: Status offers what opens over it (Finished, the log, Quota); Generate, the other sides; Output, a
 // shortcut to what it shows, in a word.
 const SIDE_PAGES = ['status', 'generate', 'output'];
-// Shorts, or Media: the images and films together, in Output's violet. Images or films alone are chosen on Output itself.
-const OUTPUT_SHORTCUTS = { shorts: ['Shorts', SIDE_COLOURS.shorts], both: ['Media', 'var(--shared)'] };
+// Shorts, Music, or Media: the images and films together, in Output's violet. Images or films alone are chosen on Output itself.
+const OUTPUT_SHORTCUTS = { shorts: ['Shorts', SIDE_COLOURS.shorts], music: ['Music', SIDE_COLOURS.music], both: ['Media', 'var(--shared)'] };
 // The side Generate was on before Shorts, to go back to when Output leaves Shorts.
 let madeSide = 'image';
 function openSideMenu(link) {
@@ -84,7 +84,7 @@ function openSideMenu(link) {
     menu.innerHTML = [['finished', `Finished${finished ? ` (${finished})` : ''}`], ['log', 'Log'], ['quota', 'Quota'], ['chat', 'Chat']].map(([which, name]) =>
       `<button type="button" role="menuitem" data-panel="${which}">${dot('var(--shared)')}${name}</button>`).join('');
   } else if (link.dataset.page === 'output') {
-    const here = pipeline === 'shorts' ? 'shorts' : outputKind;
+    const here = pipeline === 'shorts' || pipeline === 'music' ? pipeline : outputKind;
     menu.innerHTML = Object.entries(OUTPUT_SHORTCUTS).filter(([kind]) => kind !== here).map(([kind, [name, colour]]) =>
       `<button type="button" role="menuitem" data-output-kind="${kind}">${dot(colour)}${name}</button>`).join('');
   } else {
@@ -132,10 +132,10 @@ $('sideMenu').addEventListener('click', e => {
   if (choice.dataset.panel) { openPanel(choice.dataset.panel); return; }
   const kind = choice.dataset.outputKind;
   if (!kind) setPipeline(choice.dataset.side);
-  else if (kind === 'shorts') setPipeline('shorts');
+  else if (kind === 'shorts' || kind === 'music') setPipeline(kind);
   else {
-    // Out of Shorts: Generate goes back to the side it was on, as Shorts is its own on both pages.
-    if (pipeline === 'shorts') setPipeline(madeSide);
+    // Out of Shorts or Music: Generate goes back to the side it was on, as they are their own on both pages.
+    if (pipeline === 'shorts' || pipeline === 'music') setPipeline(madeSide);
     setOutputKind(kind);
   }
   showPage(document.body.dataset.page);

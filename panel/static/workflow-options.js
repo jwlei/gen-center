@@ -547,7 +547,7 @@ function restoreOptions(box) {
     else if (!el.options || [...el.options].some(o => o.value === String(mine[el.name]))) el.value = mine[el.name];
   }
 }
-for (const box of ['shortsOptionsBox', 'videoOptionsBox', 'imageOptionsBox']) {
+for (const box of ['shortsOptionsBox', 'videoOptionsBox', 'imageOptionsBox', 'musicOptionsBox']) {
   $(box).addEventListener('change', e => { if (e.target.closest('[data-lora-stack]')) rememberLoraStack($(box)); followSwitch($(box), e.target); syncBelow($(box)); rememberOptions($(box)); });
   $(box).addEventListener('input', e => { if (e.target.closest('[data-lora-stack]')) rememberLoraStack($(box)); rememberOptions($(box)); });
   // The negative prompt, typed in the Prompt section, is remembered with the rest.
