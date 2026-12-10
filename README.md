@@ -40,8 +40,6 @@ On a phone, one section shows at a time, and you swipe between them:
   one prompt per image or shot, varied as you choose. Or your own prompt is used word for word.
 - **Built for a phone.** Installable as an app over Tailscale's HTTPS, with push notifications that follow the queue
   even when the app is closed.
-- **About a thousand tests**, run against a fake ComfyUI and Gemini, plus Node checks of the page's scripts and
-  Playwright browser tests, on GitHub Actions.
 
 ## What it can do
 
@@ -119,7 +117,7 @@ On a phone, one section shows at a time, and you swipe between them:
 | Computer vision | MediaPipe (lip-sync checks), ONNX Runtime with MobileSAM (click-to-select), NumPy |
 | External APIs | YouTube Data API (OAuth), Pexels, Pixabay, Web Push |
 | System | psutil (processes and priority), Tailscale (remote access and HTTPS), PowerShell shortcuts |
-| Testing | `unittest` with a fake ComfyUI and Gemini, Node page checks, Playwright with headless Chromium, GitHub Actions on Windows (Python 3.11 and 3.13), ruff |
+| Testing | `unittest` with a fake ComfyUI and Gemini, Node page checks, Playwright with headless Chromium, ruff |
 
 ## Setup
 
